@@ -180,6 +180,169 @@ class LocalStore(private val context: Context) {
     }
 
 
+
+    private data class PcmWavInfo(val channels: Int, val sampleRate: Int, val frames: Long, val dataOffset: Long)
+
+    private fun readLeInt(input: java.io.RandomAccessFile): Int {
+        val a = input.read(); val b = input.read(); val c = input.read(); val d = input.read()
+        require(d >= 0) { "Ungültiger WAV-Header." }
+        return a or (b shl 8) or (c shl 16) or (d shl 24)
+    }
+
+    private fun readLeShort(input: java.io.RandomAccessFile): Int {
+        val a = input.read(); val b = input.read()
+        require(b >= 0) { "Ungültiger WAV-Header." }
+        return a or (b shl 8)
+    }
+
+    private fun inspectPcmWav(file: File): PcmWavInfo {
+        java.io.RandomAccessFile(file, "r").use { input ->
+            require(input.length() >= 44L) { file.name + ": WAV-Datei ist zu kurz." }
+            val riff = ByteArray(4); input.readFully(riff)
+            require(String(riff, Charsets.US_ASCII) == "RIFF") {
+                file.name + ": Der Mixdown unterstützt derzeit WAV-Dateien."
+            }
+            readLeInt(input)
+            val wave = ByteArray(4); input.readFully(wave)
+            require(String(wave, Charsets.US_ASCII) == "WAVE") { "Ungültiger WAV-Header." }
+            var channels = 0
+            var sampleRate = 0
+            var bits = 0
+            var encoding = 0
+            var dataOffset = -1L
+            var dataSize = 0L
+            while (input.filePointer + 8L <= input.length()) {
+                val id = ByteArray(4); input.readFully(id)
+                val chunkId = String(id, Charsets.US_ASCII)
+                val chunkSize = readLeInt(input).toLong() and 0xffffffffL
+                val chunkStart = input.filePointer
+                when (chunkId) {
+                    "fmt " -> {
+                        encoding = readLeShort(input)
+                        channels = readLeShort(input)
+                        sampleRate = readLeInt(input)
+                        readLeInt(input); readLeShort(input)
+                        bits = readLeShort(input)
+                    }
+                    "data" -> {
+                        dataOffset = chunkStart
+                        dataSize = minOf(chunkSize, input.length() - chunkStart)
+                    }
+                }
+                val next = chunkStart + chunkSize + (chunkSize and 1L)
+                if (next <= chunkStart || next > input.length()) break
+                input.seek(next)
+            }
+            require(encoding == 1 && bits == 16 && channels in 1..2) {
+                file.name + ": Benötigt wird unkomprimiertes PCM-WAV mit 16 Bit und 1 oder 2 Kanälen."
+            }
+            require(sampleRate in 8000..192000 && dataOffset >= 0L) {
+                file.name + ": Audiodaten oder Abtastrate sind ungültig."
+            }
+            return PcmWavInfo(channels, sampleRate, dataSize / (channels * 2), dataOffset)
+        }
+    }
+
+    fun mixdownWav(project: MixProject): File {
+        val hasSolo = project.tracks.any { it.solo }
+        val active = project.tracks.filter { !it.muted && (!hasSolo || it.solo) }
+        require(active.isNotEmpty()) { "Keine aktiven Spuren zum Exportieren." }
+        val infos = active.map { track ->
+            val source = File(track.path)
+            require(source.exists() && source.isFile) { "Quelldatei fehlt: " + track.name }
+            track to inspectPcmWav(source)
+        }
+        val outputRate = 44100
+        val totalFrames = infos.maxOf { (track, info) ->
+            track.offsetMs.coerceAtLeast(0).toLong() * outputRate / 1000L +
+                info.frames * outputRate / info.sampleRate
+        }.coerceAtLeast(1L)
+        require(totalFrames <= outputRate.toLong() * 600L) {
+            "Der WAV-Export ist aus Speichergründen auf 10 Minuten begrenzt."
+        }
+        val safeName = project.name.replace(Regex("[^A-Za-z0-9._-]"), "_").take(48)
+        val output = File(audioDir, safeName + "_Mix_" + System.currentTimeMillis() + ".wav")
+        val readers = infos.map { (_, info) -> java.io.RandomAccessFile(File(active[infos.indexOfFirst { it.second === info }].path), "r") }
+        try {
+            java.io.RandomAccessFile(output, "rw").use { out ->
+                out.setLength(0)
+                out.writeBytes("RIFF"); writeLeInt(out, 0)
+                out.writeBytes("WAVEfmt "); writeLeInt(out, 16)
+                writeLeShort(out, 1); writeLeShort(out, 2)
+                writeLeInt(out, outputRate); writeLeInt(out, outputRate * 4)
+                writeLeShort(out, 4); writeLeShort(out, 16)
+                out.writeBytes("data"); writeLeInt(out, 0)
+                val blockFrames = 4096
+                var blockStart = 0L
+                while (blockStart < totalFrames) {
+                    val count = minOf(blockFrames.toLong(), totalFrames - blockStart).toInt()
+                    val accum = FloatArray(count * 2)
+                    infos.forEachIndexed { index, pair ->
+                        val (track, info) = pair
+                        val offsetFrames = track.offsetMs.coerceAtLeast(0).toLong() * outputRate / 1000L
+                        val firstOut = maxOf(blockStart, offsetFrames)
+                        val lastOut = minOf(blockStart + count, offsetFrames + info.frames * outputRate / info.sampleRate)
+                        if (lastOut > firstOut) {
+                            val firstSource = ((firstOut - offsetFrames) * info.sampleRate / outputRate).coerceAtLeast(0L)
+                            val lastSource = (((lastOut - offsetFrames) * info.sampleRate + outputRate - 1) / outputRate).coerceAtMost(info.frames)
+                            val sourceFrames = (lastSource - firstSource).toInt()
+                            if (sourceFrames > 0) {
+                                val raw = ByteArray(sourceFrames * info.channels * 2)
+                                val reader = readers[index]
+                                reader.seek(info.dataOffset + firstSource * info.channels * 2L)
+                                reader.readFully(raw)
+                                val gain = track.gain.coerceIn(0f, 2f)
+                                val pan = track.pan.coerceIn(-1f, 1f)
+                                val lg = gain * if (pan > 0f) 1f - pan else 1f
+                                val rg = gain * if (pan < 0f) 1f + pan else 1f
+                                var frame = firstOut
+                                while (frame < lastOut) {
+                                    val si = (((frame - offsetFrames) * info.sampleRate) / outputRate - firstSource)
+                                        .toInt().coerceIn(0, sourceFrames - 1)
+                                    val bi = si * info.channels * 2
+                                    val left = ((raw[bi].toInt() and 255) or (raw[bi + 1].toInt() shl 8)).toShort().toInt()
+                                    val right = if (info.channels == 2)
+                                        ((raw[bi + 2].toInt() and 255) or (raw[bi + 3].toInt() shl 8)).toShort().toInt()
+                                    else left
+                                    val dest = (frame - blockStart).toInt() * 2
+                                    accum[dest] += left * lg
+                                    accum[dest + 1] += right * rg
+                                    frame++
+                                }
+                            }
+                        }
+                    }
+                    val bytes = ByteArray(count * 4)
+                    for (i in accum.indices) {
+                        val sample = accum[i].toInt().coerceIn(-32768, 32767)
+                        bytes[i * 2] = sample.toByte()
+                        bytes[i * 2 + 1] = (sample shr 8).toByte()
+                    }
+                    out.write(bytes)
+                    blockStart += count
+                }
+                val dataBytes = totalFrames * 4L
+                out.seek(4L); writeLeInt(out, (36L + dataBytes).toInt())
+                out.seek(40L); writeLeInt(out, dataBytes.toInt())
+            }
+            return output
+        } catch (error: Exception) {
+            output.delete()
+            throw error
+        } finally {
+            readers.forEach { runCatching { it.close() } }
+        }
+    }
+
+    private fun writeLeInt(out: java.io.RandomAccessFile, value: Int) {
+        out.write(value and 255); out.write((value ushr 8) and 255)
+        out.write((value ushr 16) and 255); out.write((value ushr 24) and 255)
+    }
+
+    private fun writeLeShort(out: java.io.RandomAccessFile, value: Int) {
+        out.write(value and 255); out.write((value ushr 8) and 255)
+    }
+
     fun mixProjects(): List<File> = projectDir.listFiles()
         ?.filter { it.isFile && it.name.endsWith(".mixproject") }
         ?.sortedByDescending { it.lastModified() } ?: emptyList()
