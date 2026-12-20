@@ -106,7 +106,8 @@ class MainActivity : ComponentActivity() {
 
     private fun playMixProject(project: MixProject) {
         stopMixPlayback()
-        val tracks = project.tracks.filter { !it.muted && File(it.path).exists() }
+        val hasSolo = project.tracks.any { it.solo }
+        val tracks = project.tracks.filter { (!it.muted && (!hasSolo || it.solo)) && File(it.path).exists() }
         if (tracks.isEmpty()) {
             status = "Keine abspielbaren, nicht stummgeschalteten Spuren im Projekt."
             return
@@ -118,7 +119,11 @@ class MainActivity : ComponentActivity() {
             tracks.forEach { track ->
                 val player = MediaPlayer()
                 mixPlayers.add(player)
-                player.setVolume(track.gain.coerceIn(0f, 2f), track.gain.coerceIn(0f, 2f))
+                val gain = track.gain.coerceIn(0f, 1f)
+                val pan = track.pan.coerceIn(-1f, 1f)
+                val left = gain * if (pan > 0f) 1f - pan else 1f
+                val right = gain * if (pan < 0f) 1f + pan else 1f
+                player.setVolume(left, right)
                 player.setDataSource(track.path)
                 player.setOnPreparedListener {
                     readyCount++
@@ -551,7 +556,16 @@ private fun MultitrackScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = track.muted, onCheckedChange = { onUpdateTrack(track.copy(muted = it)) }, colors = CheckboxDefaults.colors(checkedColor = Orange))
                         Text("Stumm", color = Muted, fontSize = 12.sp)
+                        Spacer(Modifier.width(14.dp))
+                        Checkbox(checked = track.solo, onCheckedChange = { onUpdateTrack(track.copy(solo = it)) }, colors = CheckboxDefaults.colors(checkedColor = Orange))
+                        Text("Solo", color = Muted, fontSize = 12.sp)
                     }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Pan", color = Muted, fontSize = 11.sp)
+                        Spacer(Modifier.width(8.dp))
+                        Text(when { track.pan < -0.05f -> "L ${(-track.pan * 100).toInt()} %"; track.pan > 0.05f -> "R ${(track.pan * 100).toInt()} %"; else -> "Mitte" }, color = Color.White, fontSize = 11.sp)
+                    }
+                    Slider(value = track.pan, onValueChange = { onUpdateTrack(track.copy(pan = it.coerceIn(-1f, 1f))) }, valueRange = -1f..1f, colors = SliderDefaults.colors(thumbColor = Orange, activeTrackColor = Orange))
                 }
             }
             Divider(color = Color.White.copy(alpha = .10f))
@@ -565,7 +579,7 @@ private fun MultitrackScreen(
                     TextButton(onClick = { onAddTrack(file) }) { Text("＋ Spur", color = Orange) }
                 }
             }
-            Tile("MEHRSPUR-VORSCHAU", "Die Spuren starten jetzt gemeinsam mit ihrer eingestellten Startposition und Lautstärke. Stummgeschaltete Spuren werden ausgelassen. Ein gerenderter WAV-Mixdown und Effekte folgen als nächster Schritt.", Icons.Default.Info)
+            Tile("MEHRSPUR-VORSCHAU", "Mehrspur-Vorschau mit Startposition, Lautstärke, Links/Rechts-Pan sowie Stumm- und Solo-Modus. Solo schaltet die übrigen Spuren während der Vorschau aus. Ein gerenderter WAV-Mixdown und Effekte folgen als nächster Schritt.", Icons.Default.Info)
         }
     }
 }
