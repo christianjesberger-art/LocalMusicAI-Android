@@ -137,7 +137,18 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     when (tab) {
-                        "Studio" -> StudioScreen(onImport = { audioPicker.launch(arrayOf("audio/*")) })
+                        "Studio" -> StudioScreen(
+                            onImport = { audioPicker.launch(arrayOf("audio/*")) },
+                            onSaveDraft = { title, style, mood, lyrics, bpm, duration, voice ->
+                                lifecycleScope.launch(Dispatchers.IO) {
+                                    val saved = store.saveSongDraft(title, style, mood, lyrics, bpm, duration, voice)
+                                    withContext(Dispatchers.Main) {
+                                        status = "Songidee gespeichert: ${saved.name}"
+                                        refresh++
+                                    }
+                                }
+                            }
+                        )
                         "Remix" -> RemixScreen(store.audio(), onImport = { audioPicker.launch(arrayOf("audio/*")) }, onPlay = { playAudio(it) }, refresh)
                         "Stimmen" -> VoicesScreen(store.voices(), onImport = { voicePicker.launch(arrayOf("*/*")) }, refresh)
                         else -> ProjectsScreen(store.projects(), onCreate = { lifecycleScope.launch(Dispatchers.IO) { store.createProject(); withContext(Dispatchers.Main) { refresh++ } } }, refresh)
@@ -150,15 +161,59 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun StudioScreen(onImport: () -> Unit) {
-    Column(Modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+private fun StudioScreen(
+    onImport: () -> Unit,
+    onSaveDraft: (String, String, String, String, Int, Int, String) -> Unit
+) {
+    var title by remember { mutableStateOf("Meine Songidee") }
+    var style by remember { mutableStateOf("Pop, EDM, Cinematic") }
+    var mood by remember { mutableStateOf("Energetisch, emotional") }
+    var lyrics by remember { mutableStateOf("") }
+    var bpm by remember { mutableStateOf("120") }
+    var duration by remember { mutableStateOf("180") }
+    var voice by remember { mutableStateOf("Weiblich") }
+    var voiceMenu by remember { mutableStateOf(false) }
+    Column(
+        Modifier.fillMaxSize().padding(horizontal = 18.dp).verticalScroll(androidx.compose.foundation.rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
         Text("Deine Musik. Deine Regeln.", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-        Text("Ein lokales Musikstudio für Songideen, Remixes und eigene Stimmen.", color = Muted)
-        Tile("SONG STUDIO", "Songgenerierung ist als Bereich vorbereitet. Eine kompatible Offline-Musik-Engine wird noch integriert.", Icons.Default.AutoAwesome)
-        Button(onClick = onImport, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Orange)) {
-            Icon(Icons.Default.AudioFile, null, tint = Color.Black); Spacer(Modifier.width(8.dp)); Text("Audiodatei importieren", color = Color.Black)
+        Text("Songideen vorbereiten und lokal als Projekt speichern.", color = Muted)
+        OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Songtitel") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+        OutlinedTextField(value = style, onValueChange = { style = it }, label = { Text("Genre / Stil") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+        OutlinedTextField(value = mood, onValueChange = { mood = it }, label = { Text("Stimmung / Beschreibung") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedTextField(value = bpm, onValueChange = { bpm = it.filter(Char::isDigit).take(3) }, label = { Text("BPM") }, modifier = Modifier.weight(1f), singleLine = true)
+            OutlinedTextField(value = duration, onValueChange = { duration = it.filter(Char::isDigit).take(3) }, label = { Text("Länge (Sek.)") }, modifier = Modifier.weight(1f), singleLine = true)
         }
-        Tile("OFFLINE FIRST", "Deine importierten Dateien werden im privaten App-Speicher abgelegt.", Icons.Default.Lock)
+        Box {
+            OutlinedButton(onClick = { voiceMenu = true }, modifier = Modifier.fillMaxWidth()) {
+                Text("Gesang: $voice", color = Color.White)
+                Icon(Icons.Default.ArrowDropDown, null, tint = Orange)
+            }
+            DropdownMenu(expanded = voiceMenu, onDismissRequest = { voiceMenu = false }) {
+                listOf("Weiblich", "Männlich", "Duett", "Instrumental").forEach { option ->
+                    DropdownMenuItem(text = { Text(option) }, onClick = { voice = option; voiceMenu = false })
+                }
+            }
+        }
+        OutlinedTextField(value = lyrics, onValueChange = { lyrics = it }, label = { Text("Songtext / Lyrics") }, modifier = Modifier.fillMaxWidth(), minLines = 5)
+        Button(
+            onClick = { onSaveDraft(title, style, mood, lyrics, bpm.toIntOrNull()?.coerceIn(40, 240) ?: 120, duration.toIntOrNull()?.coerceIn(10, 600) ?: 180, voice) },
+            modifier = Modifier.fillMaxWidth(),
+            colors = ButtonDefaults.buttonColors(containerColor = Orange)
+        ) {
+            Icon(Icons.Default.Save, null, tint = Color.Black)
+            Spacer(Modifier.width(8.dp))
+            Text("Songidee lokal speichern", color = Color.Black)
+        }
+        OutlinedButton(onClick = onImport, modifier = Modifier.fillMaxWidth()) {
+            Icon(Icons.Default.AudioFile, null, tint = Orange)
+            Spacer(Modifier.width(8.dp))
+            Text("Vorhandenen Song importieren")
+        }
+        Tile("MUSIK-ENGINE", "Die Songdaten werden bereits gespeichert. Die eigentliche KI-Generierung wird als nächster Schritt an eine kompatible Engine angebunden.", Icons.Default.AutoAwesome)
+        Spacer(Modifier.height(12.dp))
     }
 }
 
