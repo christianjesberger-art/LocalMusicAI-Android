@@ -528,7 +528,7 @@ private fun StudioScreen(
                 onSaveServerUrl(endpoint.trim())
                 selectedSource?.let {
                     onGenerateCover(
-                        it, endpoint.trim(), style, mood, lyrics,
+                        it, endpoint.trim(), "$title · $style", mood, lyrics,
                         bpm.toIntOrNull()?.coerceIn(30, 300) ?: 120,
                         duration.toIntOrNull()?.coerceIn(10, 600) ?: 180,
                         voice,

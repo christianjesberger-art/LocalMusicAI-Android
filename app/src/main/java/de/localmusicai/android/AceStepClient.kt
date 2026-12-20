@@ -7,7 +7,6 @@ import java.io.BufferedOutputStream
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
-import java.net.URLEncoder
 import java.util.UUID
 
 /**
@@ -72,7 +71,7 @@ object AceStepClient {
                 field("audio_cover_strength", "0.72")
                 field("bpm", bpm.toString())
                 field("audio_duration", duration.toString())
-                field("vocal_language", if (language == "auto") "en" else language)
+                field("vocal_language", if (language == "auto") "unknown" else language)
                 field("audio_format", "mp3")
                 field("thinking", "false")
                 field("inference_steps", "8")
@@ -147,7 +146,7 @@ object AceStepClient {
             readTimeout = READ_TIMEOUT
             setRequestProperty("Accept", "audio/*,application/octet-stream")
         }
-        val extension = URL(url).path.substringAfterLast('.', "mp3").takeIf { it.matches(Regex("[A-Za-z0-9]{2,5}")) } ?: "mp3"
+        val extension = URL(url).path.substringAfterLast('.', "").lowercase().takeIf { it in setOf("mp3", "wav", "flac", "opus", "aac", "m4a") } ?: "mp3"
         val output = File(outputDir, "ACE_Remix_${System.currentTimeMillis()}.$extension")
         try {
             if (connection.responseCode !in 200..299) throw IllegalStateException("Song-Download fehlgeschlagen (HTTP ${connection.responseCode}).")
