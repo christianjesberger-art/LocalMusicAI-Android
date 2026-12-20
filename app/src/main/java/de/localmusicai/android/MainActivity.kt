@@ -39,6 +39,7 @@ class MainActivity : ComponentActivity() {
     private var refresh by mutableIntStateOf(0)
     private var status by mutableStateOf("Bereit – Dateien bleiben lokal")
     private var mediaPlayer: MediaPlayer? = null
+    private var isPlaying by mutableStateOf(false)
 
     private fun playAudio(file: File) {
         runCatching {
@@ -47,16 +48,19 @@ class MainActivity : ComponentActivity() {
                 setDataSource(file.absolutePath)
                 setOnPreparedListener {
                     it.start()
+                    isPlaying = true
                     status = "Wiedergabe: ${file.name}"
                     refresh++
                 }
                 setOnCompletionListener {
+                    isPlaying = false
                     status = "Wiedergabe beendet: ${file.name}"
                     refresh++
                     it.release()
                     mediaPlayer = null
                 }
                 setOnErrorListener { player, _, _ ->
+                    isPlaying = false
                     status = "Audio konnte nicht wiedergegeben werden."
                     player.release()
                     mediaPlayer = null
@@ -67,9 +71,35 @@ class MainActivity : ComponentActivity() {
             status = "Lade Audio: ${file.name}"
         }.onFailure {
             status = "Wiedergabefehler: ${it.message}"
+            isPlaying = false
             mediaPlayer?.release()
             mediaPlayer = null
         }
+    }
+
+    private fun togglePlayback() {
+        val player = mediaPlayer ?: return
+        runCatching {
+            if (player.isPlaying) {
+                player.pause()
+                isPlaying = false
+                status = "Wiedergabe pausiert"
+            } else {
+                player.start()
+                isPlaying = true
+                status = "Wiedergabe läuft"
+            }
+            refresh++
+        }.onFailure { status = "Player nicht verfügbar: ${it.message}" }
+    }
+
+    private fun stopPlayback() {
+        runCatching { mediaPlayer?.stop() }
+        mediaPlayer?.release()
+        mediaPlayer = null
+        isPlaying = false
+        status = "Wiedergabe gestoppt"
+        refresh++
     }
 
     override fun onDestroy() {
@@ -168,7 +198,7 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         )
-                        "Remix" -> RemixScreen(store.audio(), onImport = { audioPicker.launch(arrayOf("audio/*")) }, onPlay = { playAudio(it) }, refresh)
+                        "Remix" -> RemixScreen(store.audio(), onImport = { audioPicker.launch(arrayOf("audio/*")) }, onPlay = { playAudio(it) }, onTogglePlayback = { togglePlayback() }, onStopPlayback = { stopPlayback() }, isPlaying = isPlaying, refresh)
                         "Stimmen" -> VoicesScreen(
                             files = store.voices(),
                             models = store.rvcModels(),
@@ -243,12 +273,26 @@ private fun StudioScreen(
 }
 
 @Composable
-private fun RemixScreen(files: List<File>, onImport: () -> Unit, onPlay: (File) -> Unit, refresh: Int) {
+private fun RemixScreen(files: List<File>, onImport: () -> Unit, onPlay: (File) -> Unit, onTogglePlayback: () -> Unit, onStopPlayback: () -> Unit, isPlaying: Boolean, refresh: Int) {
     Column(Modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Song Remix", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
         Text("Importiere MP3, WAV, FLAC, M4A, AAC, OGG oder OPUS.", color = Muted)
         Button(onClick = onImport, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Orange)) {
             Icon(Icons.Default.FileOpen, null, tint = Color.Black); Spacer(Modifier.width(8.dp)); Text("Song auswählen", color = Color.Black)
+        }
+        if (isPlaying) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onTogglePlayback, modifier = Modifier.weight(1f)) {
+                    Icon(if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, null, tint = Orange)
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (isPlaying) "Pause" else "Weiter")
+                }
+                OutlinedButton(onClick = onStopPlayback, modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Default.Stop, null, tint = Orange)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Stopp")
+                }
+            }
         }
         if (files.isEmpty()) EmptyState("Noch keine Audiodateien importiert")
         else LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
