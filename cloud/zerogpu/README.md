@@ -1,49 +1,55 @@
+---
+title: LocalMusicAI ZeroGPU Diagnostic
+emoji: 🎵
+colorFrom: orange
+colorTo: yellow
+sdk: gradio
+app_file: app.py
+python_version: "3.10"
+---
+
 # LocalMusicAI – Hugging Face ZeroGPU preparation
 
-This directory contains a deliberately small first-stage ZeroGPU Space. It checks
-whether a Space owned by the user can allocate a ZeroGPU device and execute a real
-PyTorch CUDA operation. It does **not** claim that YuE2 is already compatible.
+This directory is a ready-to-upload Hugging Face Gradio Space. Upload the
+contents of this folder (not the folder itself) to a new Space owned by
+`Crazycrazycriz`, then select **ZeroGPU** in the Space hardware settings.
 
-## Account / Space
+## Stage 1: GPU and native-driver diagnostic
 
-Target Hugging Face account: `Crazycrazycriz`
+The app requests a GPU only after the user presses the test button. It verifies:
 
-After the account meets Hugging Face's current eligibility rules (verified email
-and account older than 30 days), create a **Gradio** Space and select **ZeroGPU**
-as its hardware. Upload the three files from this directory. The Space can remain
-public because this diagnostic accepts no audio, secrets, or user data.
+- PyTorch can see and execute a CUDA operation.
+- The CUDA Driver API (`libcuda.so.1`) can initialize and query the GPU.
+- GPU name, VRAM and runtime versions are reported.
 
-The GPU is allocated only after pressing **GPU-Test starten**. The decorated
-function requests 30 seconds maximum. Actual quota usage is based on allocated
-GPU time and Hugging Face's current policy.
+This second check is useful for native C++ workloads, but it does not yet prove
+that YuE2/GGML's CUDA backend can be built and run.
 
-## What this test proves
+## Stage 2: YuE2 native-engine test (not enabled yet)
 
-- The Space starts with the Gradio SDK.
-- ZeroGPU grants a CUDA device to a decorated function.
-- A real CUDA matrix operation succeeds.
-- Runtime GPU name, VRAM and CUDA/PyTorch versions are reported.
+YuE2 is a native C++/GGML program, not a PyTorch pipeline. The Android app's
+engine is built CPU-only for ARM64; the server will need a separate Linux x86_64
+CUDA build. That binary must be built against the runtime's CUDA libraries and
+tested from inside a `@spaces.GPU` function before accepting audio uploads.
 
-## What it does not prove
+The YuE2 server already exposes a queued job API with status polling and
+downloadable audio. The planned wrapper will run a single job inside the GPU
+allocation, enforce upload/duration limits, and return progress and the MP3.
+The Android local engine will remain available as a fallback.
 
-The Android app's YuE2 engine is a native C++/GGML executable. Hugging Face
-documents ZeroGPU primarily for Gradio and PyTorch workloads. A successful
-PyTorch test does not prove that the native YuE2 CUDA binary can access the
-allocated device or that its CUDA libraries can be built and loaded there.
-That requires a separate native-engine test before connecting the app.
+## Important limits
 
-## No-cost safeguards
+- Current free ZeroGPU quota is **5 GPU minutes per 24 hours** for a free account.
+- The standard ZeroGPU allocation is a 48 GB VRAM slice; xlarge uses 96 GB but
+  consumes twice the quota.
+- A 30-second music remix may exceed the free daily quota. We must measure it;
+  this setup does not promise a number of songs per day.
+- Do not select paid hardware, buy credits, or configure a paid fallback.
+- Never put a Hugging Face access token in this public Space.
+- The diagnostic uploads no audio and downloads no model weights.
 
-- Do not select paid Space hardware.
-- Do not add billing credits.
-- Do not add a paid fallback.
-- Do not upload a Hugging Face access token to this public Space.
-- The diagnostic has no automatic retry loop and performs no music generation.
+## Local files
 
-## Planned integration
-
-Once native YuE2 compatibility is demonstrated, the Space can be extended with
-a queued remix API: upload source audio, submit style/lyrics/section settings,
-poll job progress, and download the generated MP3. The Android local engine
-remains available as a fallback. No client integration should be enabled before
-the server-side native test passes.
+- `app.py` – GPU + direct CUDA driver diagnostic.
+- `requirements.txt` – Python dependencies.
+- `README.de.md` – German setup and technical notes.
