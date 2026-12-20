@@ -1,6 +1,7 @@
 package de.localmusicai.android
 
 import android.net.Uri
+import android.media.MediaPlayer
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -36,6 +37,45 @@ class MainActivity : ComponentActivity() {
     private lateinit var store: LocalStore
     private var refresh by mutableIntStateOf(0)
     private var status by mutableStateOf("Bereit – Dateien bleiben lokal")
+    private var mediaPlayer: MediaPlayer? = null
+
+    private fun playAudio(file: File) {
+        runCatching {
+            mediaPlayer?.release()
+            mediaPlayer = MediaPlayer().apply {
+                setDataSource(file.absolutePath)
+                setOnPreparedListener {
+                    it.start()
+                    status = "Wiedergabe: ${file.name}"
+                    refresh++
+                }
+                setOnCompletionListener {
+                    status = "Wiedergabe beendet: ${file.name}"
+                    refresh++
+                    it.release()
+                    mediaPlayer = null
+                }
+                setOnErrorListener { player, _, _ ->
+                    status = "Audio konnte nicht wiedergegeben werden."
+                    player.release()
+                    mediaPlayer = null
+                    true
+                }
+                prepareAsync()
+            }
+            status = "Lade Audio: ${file.name}"
+        }.onFailure {
+            status = "Wiedergabefehler: ${it.message}"
+            mediaPlayer?.release()
+            mediaPlayer = null
+        }
+    }
+
+    override fun onDestroy() {
+        mediaPlayer?.release()
+        mediaPlayer = null
+        super.onDestroy()
+    }
 
     private val audioPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let { importFile(it, false) }
@@ -98,7 +138,7 @@ class MainActivity : ComponentActivity() {
                     }
                     when (tab) {
                         "Studio" -> StudioScreen(onImport = { audioPicker.launch(arrayOf("audio/*")) })
-                        "Remix" -> RemixScreen(store.audio(), onImport = { audioPicker.launch(arrayOf("audio/*")) }, refresh)
+                        "Remix" -> RemixScreen(store.audio(), onImport = { audioPicker.launch(arrayOf("audio/*")) }, onPlay = { playAudio(it) }, refresh)
                         "Stimmen" -> VoicesScreen(store.voices(), onImport = { voicePicker.launch(arrayOf("*/*")) }, refresh)
                         else -> ProjectsScreen(store.projects(), onCreate = { lifecycleScope.launch(Dispatchers.IO) { store.createProject(); withContext(Dispatchers.Main) { refresh++ } } }, refresh)
                     }
@@ -123,7 +163,7 @@ private fun StudioScreen(onImport: () -> Unit) {
 }
 
 @Composable
-private fun RemixScreen(files: List<File>, onImport: () -> Unit, refresh: Int) {
+private fun RemixScreen(files: List<File>, onImport: () -> Unit, onPlay: (File) -> Unit, refresh: Int) {
     Column(Modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Song Remix", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
         Text("Importiere MP3, WAV, FLAC, M4A, AAC, OGG oder OPUS.", color = Muted)
@@ -132,7 +172,7 @@ private fun RemixScreen(files: List<File>, onImport: () -> Unit, refresh: Int) {
         }
         if (files.isEmpty()) EmptyState("Noch keine Audiodateien importiert")
         else LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(files, key = { it.name }) { file -> FileRow(file, Icons.Default.AudioFile) }
+            items(files, key = { it.name }) { file -> AudioFileRow(file, onPlay) }
         }
         Tile("REMIX-ENGINE", "Stilübertragung und Neuarrangement sind noch nicht aktiviert.", Icons.Default.AutoAwesome)
     }
@@ -162,6 +202,25 @@ private fun ProjectsScreen(files: List<File>, onCreate: () -> Unit, refresh: Int
         }
         if (files.isEmpty()) EmptyState("Deine lokalen Projekte erscheinen hier")
         else LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) { items(files, key = { it.name }) { file -> FileRow(file, Icons.Default.FolderOpen) } }
+    }
+}
+
+
+@Composable
+private fun AudioFileRow(file: File, onPlay: (File) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().background(CardBg, RoundedCornerShape(13.dp)).padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(Icons.Default.AudioFile, null, tint = Orange)
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(file.name, color = Color.White, fontWeight = FontWeight.SemiBold)
+            Text(String.format(java.util.Locale.getDefault(), "%.1f MB", file.length() / 1024f / 1024f), color = Muted, fontSize = 11.sp)
+        }
+        IconButton(onClick = { onPlay(file) }) {
+            Icon(Icons.Default.PlayArrow, contentDescription = "Abspielen", tint = Orange)
+        }
     }
 }
 
