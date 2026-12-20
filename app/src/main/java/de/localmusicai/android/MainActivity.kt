@@ -40,6 +40,7 @@ class MainActivity : ComponentActivity() {
     private var status by mutableStateOf("Bereit – Dateien bleiben lokal")
     private var mediaPlayer: MediaPlayer? = null
     private var isPlaying by mutableStateOf(false)
+    private var hasAudioLoaded by mutableStateOf(false)
 
     private fun playAudio(file: File) {
         runCatching {
@@ -49,11 +50,13 @@ class MainActivity : ComponentActivity() {
                 setOnPreparedListener {
                     it.start()
                     isPlaying = true
+                    hasAudioLoaded = true
                     status = "Wiedergabe: ${file.name}"
                     refresh++
                 }
                 setOnCompletionListener {
                     isPlaying = false
+                    hasAudioLoaded = false
                     status = "Wiedergabe beendet: ${file.name}"
                     refresh++
                     it.release()
@@ -61,6 +64,7 @@ class MainActivity : ComponentActivity() {
                 }
                 setOnErrorListener { player, _, _ ->
                     isPlaying = false
+                    hasAudioLoaded = false
                     status = "Audio konnte nicht wiedergegeben werden."
                     player.release()
                     mediaPlayer = null
@@ -72,6 +76,7 @@ class MainActivity : ComponentActivity() {
         }.onFailure {
             status = "Wiedergabefehler: ${it.message}"
             isPlaying = false
+            hasAudioLoaded = false
             mediaPlayer?.release()
             mediaPlayer = null
         }
@@ -98,6 +103,7 @@ class MainActivity : ComponentActivity() {
         mediaPlayer?.release()
         mediaPlayer = null
         isPlaying = false
+        hasAudioLoaded = false
         status = "Wiedergabe gestoppt"
         refresh++
     }
@@ -198,7 +204,7 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         )
-                        "Remix" -> RemixScreen(store.audio(), onImport = { audioPicker.launch(arrayOf("audio/*")) }, onPlay = { playAudio(it) }, onTogglePlayback = { togglePlayback() }, onStopPlayback = { stopPlayback() }, isPlaying = isPlaying, refresh)
+                        "Remix" -> RemixScreen(store.audio(), onImport = { audioPicker.launch(arrayOf("audio/*")) }, onPlay = { playAudio(it) }, onTogglePlayback = { togglePlayback() }, onStopPlayback = { stopPlayback() }, isPlaying = isPlaying, hasAudioLoaded = hasAudioLoaded, refresh)
                         "Stimmen" -> VoicesScreen(
                             files = store.voices(),
                             models = store.rvcModels(),
@@ -273,14 +279,14 @@ private fun StudioScreen(
 }
 
 @Composable
-private fun RemixScreen(files: List<File>, onImport: () -> Unit, onPlay: (File) -> Unit, onTogglePlayback: () -> Unit, onStopPlayback: () -> Unit, isPlaying: Boolean, refresh: Int) {
+private fun RemixScreen(files: List<File>, onImport: () -> Unit, onPlay: (File) -> Unit, onTogglePlayback: () -> Unit, onStopPlayback: () -> Unit, isPlaying: Boolean, hasAudioLoaded: Boolean, refresh: Int) {
     Column(Modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Song Remix", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
         Text("Importiere MP3, WAV, FLAC, M4A, AAC, OGG oder OPUS.", color = Muted)
         Button(onClick = onImport, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Orange)) {
             Icon(Icons.Default.FileOpen, null, tint = Color.Black); Spacer(Modifier.width(8.dp)); Text("Song auswählen", color = Color.Black)
         }
-        if (isPlaying) {
+        if (hasAudioLoaded) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = onTogglePlayback, modifier = Modifier.weight(1f)) {
                     Icon(if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, null, tint = Orange)
