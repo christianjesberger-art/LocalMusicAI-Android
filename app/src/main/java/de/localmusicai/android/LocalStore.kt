@@ -100,6 +100,15 @@ class LocalStore(private val context: Context) {
         duration: Int, voice: String, language: String, onProgress: (String) -> Unit): File =
         YuE2LocalEngine.generate(yueModelDir, audioDir, title, style, mood, lyrics, bpm, duration, voice, language, onProgress)
 
+    fun yueRemixModelsReady(): Boolean = YuE2LocalEngine.remixModelsReady(yueModelDir)
+
+    fun downloadYueRemixModels(onProgress: (String) -> Unit) =
+        YuE2LocalEngine.downloadRemixModels(yueModelDir, onProgress)
+
+    fun generateYueRemix(source: File, title: String, style: String, lyrics: String,
+        sourceStart: Double, sourceEnd: Double, duration: Int, onProgress: (String) -> Unit): File =
+        YuE2LocalEngine.remix(yueModelDir, audioDir, source, title, style, lyrics, sourceStart, sourceEnd, duration, onProgress)
+
     fun aceStepUrl(): String = context.getSharedPreferences("local_music_ai_settings", Context.MODE_PRIVATE)
         .getString("acestep_server_url", "") ?: ""
 
