@@ -4,6 +4,8 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
+import org.json.JSONObject
 
 internal object NativeYueEngine {
     init { System.loadLibrary("yueengine") }
@@ -141,7 +143,7 @@ object YuE2LocalEngine {
                     val audio = resultAudio("$BASE/job?id=$id&result=1")
                     audioDir.mkdirs()
                     val safe = title.replace(Regex("[^A-Za-z0-9ÄÖÜäöüß _-]"), "_").trim().take(60).ifBlank { "YuE2_Song" }
-                    val out = File(audioDir, "$safe_${System.currentTimeMillis()}.mp3")
+                    val out = File(audioDir, "${safe}_${System.currentTimeMillis()}.mp3")
                     out.writeBytes(audio)
                     require(out.length() > 4096) { "Die Audiodatei ist unvollständig." }
                     return out
