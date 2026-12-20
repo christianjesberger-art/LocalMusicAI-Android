@@ -21,7 +21,9 @@ data class MixTrack(
     val path: String,
     val offsetMs: Int = 0,
     val gain: Float = 1f,
-    val muted: Boolean = false
+    val muted: Boolean = false,
+    val solo: Boolean = false,
+    val pan: Float = 0f
 )
 
 data class MixProject(val file: File, val name: String, val tracks: List<MixTrack>)
@@ -206,7 +208,9 @@ class LocalStore(private val context: Context) {
                     path = String(java.util.Base64.getDecoder().decode(p[3]), Charsets.UTF_8),
                     offsetMs = p[4].toInt().coerceIn(0, 300_000),
                     gain = p[5].toFloat().coerceIn(0f, 2f),
-                    muted = p[6].toBoolean()
+                    muted = p[6].toBoolean(),
+                    solo = p.getOrNull(7)?.toBoolean() ?: false,
+                    pan = p.getOrNull(8)?.toFloatOrNull()?.coerceIn(-1f, 1f) ?: 0f
                 )
             }.getOrNull()
         }
@@ -220,7 +224,7 @@ class LocalStore(private val context: Context) {
             project.tracks.forEach { track ->
                 val trackName = java.util.Base64.getEncoder().encodeToString(track.name.toByteArray(Charsets.UTF_8))
                 val path = java.util.Base64.getEncoder().encodeToString(track.path.toByteArray(Charsets.UTF_8))
-                appendLine("track|${track.id}|$trackName|$path|${track.offsetMs.coerceIn(0, 300_000)}|${track.gain.coerceIn(0f, 2f)}|${track.muted}")
+                appendLine("track|${track.id}|$trackName|$path|${track.offsetMs.coerceIn(0, 300_000)}|${track.gain.coerceIn(0f, 2f)}|${track.muted}|${track.solo}|${track.pan.coerceIn(-1f, 1f)}")
             }
         }
         project.file.writeText(body)
