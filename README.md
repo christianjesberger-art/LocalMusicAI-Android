@@ -1,22 +1,16 @@
 # Local Music AI – Android
 
-Ein vollständig lokales Android-Musikstudio mit dunklem Anthrazit- und Orangendesign.
+Offline-first Android music studio prototype (Kotlin + Jetpack Compose).
 
-## Geplante Module
-- Song Studio: Songideen, Lyrics, Stil- und Generierungsparameter
-- Remix Studio: Audioimport und später lokale Umwandlungsmodelle
-- KI-Stimmen: lokale RVC-Stimmenbibliothek (Applio-kompatible Modellimporte, sofern Format/Engine unterstützt)
-- Stem-Trennung und Mehrspur-Editor
-- lokale Projekte, Downloads und Exporte
+## Implemented in this baseline
+- Dark charcoal/orange Android UI.
+- Audio import through Android's document picker; supported audio is copied into private app storage.
+- Local project creation and listing.
+- Applio/RVC asset file import (.pth, .index, .onnx, .json, .txt, .yaml, .yml) into a local voice library.
+- GitHub Actions debug APK workflow.
 
-## Entwicklungsstatus
-Dies ist der erste Android-Grundaufbau. Die Oberfläche und Navigation werden zuerst stabil aufgebaut. Musikgenerierung, RVC-Inferenz und Stem-Trennung werden anschließend als getrennte, austauschbare lokale Engine-Module integriert und auf realen Geräten getestet. Es wird keine Cloud-Verarbeitung vorausgesetzt.
+## Not yet implemented
+Music generation, actual RVC inference, stem separation, multitrack editing/DSP and audio encoding. Importing model files does not mean they are executable; mobile runtime compatibility and performance must be verified on the target device.
 
 ## Build
-Der GitHub Actions Workflow baut bei Push und Pull Request eine Debug-APK. Die APK liegt nach erfolgreichem Lauf unter den Workflow-Artefakten.
-
-## Technische Basis
-- Kotlin
-- Jetpack Compose / Material 3
-- minSdk 26
-- lokale Speicherung
+JDK 17, Gradle 8.10.2, Android SDK 35. Run `gradle assembleDebug`.
