@@ -229,7 +229,14 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         )
-                        "Remix" -> RemixScreen(store.audio(), onImport = { audioPicker.launch(arrayOf("audio/*")) }, onPlay = { playAudio(it) }, onTogglePlayback = { togglePlayback() }, onStopPlayback = { stopPlayback() }, isPlaying = isPlaying, hasAudioLoaded = hasAudioLoaded, currentPosition = currentPosition, audioDuration = audioDuration, currentTrack = currentTrack, onSeek = { seekPlayback(it) }, refresh)
+                        "Remix" -> RemixScreen(store.audio(), onImport = { audioPicker.launch(arrayOf("audio/*")) }, onPlay = { playAudio(it) }, onTogglePlayback = { togglePlayback() }, onStopPlayback = { stopPlayback() }, isPlaying = isPlaying, hasAudioLoaded = hasAudioLoaded, currentPosition = currentPosition, audioDuration = audioDuration, currentTrack = currentTrack, onSeek = { seekPlayback(it) }, onTrim = { file, start, end ->
+                            lifecycleScope.launch {
+                                status = "Audio wird geschnitten …"
+                                val result = runCatching { withContext(Dispatchers.IO) { store.trimAudioToM4a(file, start, end) } }
+                                status = result.fold({ "Schnitt exportiert: ${it.name}" }, { "Schnitt fehlgeschlagen: ${it.message}" })
+                                refresh++
+                            }
+                        }, refresh)
                         "Stimmen" -> VoicesScreen(
                             files = store.voices(),
                             models = store.rvcModels(),
@@ -304,7 +311,7 @@ private fun StudioScreen(
 }
 
 @Composable
-private fun RemixScreen(files: List<File>, onImport: () -> Unit, onPlay: (File) -> Unit, onTogglePlayback: () -> Unit, onStopPlayback: () -> Unit, isPlaying: Boolean, hasAudioLoaded: Boolean, currentPosition: Int, audioDuration: Int, currentTrack: String, onSeek: (Int) -> Unit, refresh: Int) {
+private fun RemixScreen(files: List<File>, onImport: () -> Unit, onPlay: (File) -> Unit, onTogglePlayback: () -> Unit, onStopPlayback: () -> Unit, isPlaying: Boolean, hasAudioLoaded: Boolean, currentPosition: Int, audioDuration: Int, currentTrack: String, onSeek: (Int) -> Unit, onTrim: (File, Double, Double) -> Unit, refresh: Int) {
     Column(Modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Song Remix", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
         Text("Importiere MP3, WAV, FLAC, M4A, AAC, OGG oder OPUS.", color = Muted)
@@ -340,7 +347,7 @@ private fun RemixScreen(files: List<File>, onImport: () -> Unit, onPlay: (File) 
         }
         if (files.isEmpty()) EmptyState("Noch keine Audiodateien importiert")
         else LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(files, key = { it.name }) { file -> AudioFileRow(file, onPlay) }
+            items(files, key = { it.name }) { file -> AudioFileRow(file, onPlay, onTrim) }
         }
         Tile("REMIX-ENGINE", "Stilübertragung und Neuarrangement sind noch nicht aktiviert.", Icons.Default.AutoAwesome)
     }
@@ -411,7 +418,10 @@ private fun ProjectsScreen(files: List<File>, onCreate: () -> Unit, refresh: Int
 
 
 @Composable
-private fun AudioFileRow(file: File, onPlay: (File) -> Unit) {
+private fun AudioFileRow(file: File, onPlay: (File) -> Unit, onTrim: (File, Double, Double) -> Unit) {
+    var showTrim by remember(file.name) { mutableStateOf(false) }
+    var startText by remember(file.name) { mutableStateOf("0") }
+    var endText by remember(file.name) { mutableStateOf("30") }
     Row(
         Modifier.fillMaxWidth().background(CardBg, RoundedCornerShape(13.dp)).padding(12.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -422,9 +432,37 @@ private fun AudioFileRow(file: File, onPlay: (File) -> Unit) {
             Text(file.name, color = Color.White, fontWeight = FontWeight.SemiBold)
             Text(String.format(java.util.Locale.getDefault(), "%.1f MB", file.length() / 1024f / 1024f), color = Muted, fontSize = 11.sp)
         }
+        IconButton(onClick = { showTrim = true }) {
+            Icon(Icons.Default.ContentCut, contentDescription = "Audio schneiden", tint = Orange)
+        }
         IconButton(onClick = { onPlay(file) }) {
             Icon(Icons.Default.PlayArrow, contentDescription = "Abspielen", tint = Orange)
         }
+    }
+    if (showTrim) {
+        AlertDialog(
+            onDismissRequest = { showTrim = false },
+            title = { Text("Audio schneiden") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(file.name, color = Muted, fontSize = 12.sp)
+                    Text("Start- und Endpunkt in Sekunden. Der Ausschnitt wird als neue M4A-Datei gespeichert.", fontSize = 13.sp)
+                    OutlinedTextField(value = startText, onValueChange = { startText = it.filter { ch -> ch.isDigit() || ch == '.' }.take(8) }, label = { Text("Start (Sekunden)") }, singleLine = true)
+                    OutlinedTextField(value = endText, onValueChange = { endText = it.filter { ch -> ch.isDigit() || ch == '.' }.take(8) }, label = { Text("Ende (Sekunden)") }, singleLine = true)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val start = startText.toDoubleOrNull()
+                    val end = endText.toDoubleOrNull()
+                    if (start != null && end != null && start >= 0.0 && end > start) {
+                        showTrim = false
+                        onTrim(file, start, end)
+                    }
+                }) { Text("Schnitt exportieren", color = Orange) }
+            },
+            dismissButton = { TextButton(onClick = { showTrim = false }) { Text("Abbrechen") } }
+        )
     }
 }
 
