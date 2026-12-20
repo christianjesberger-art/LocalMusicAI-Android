@@ -351,6 +351,19 @@ class MainActivity : ComponentActivity() {
                             },
                             onPlayTrack = { playAudio(it) },
                             onPlayProject = { playMixProject(it) },
+                            onMixdown = { project ->
+                                lifecycleScope.launch {
+                                    status = "WAV-Mixdown wird gerendert …"
+                                    val result = runCatching {
+                                        withContext(Dispatchers.IO) { store.mixdownWav(project) }
+                                    }
+                                    status = result.fold(
+                                        { "WAV-Mixdown exportiert: " + it.name },
+                                        { "Mixdown fehlgeschlagen: " + it.message }
+                                    )
+                                    refresh++
+                                }
+                            },
                             onStopProject = { stopMixPlayback() },
                             isMixPlaying = isMixPlaying,
                             refresh = refresh
@@ -484,6 +497,7 @@ private fun MultitrackScreen(
     onRemoveTrack: (String) -> Unit,
     onPlayTrack: (File) -> Unit,
     onPlayProject: (MixProject) -> Unit,
+    onMixdown: (MixProject) -> Unit,
     onStopProject: () -> Unit,
     isMixPlaying: Boolean,
     refresh: Int
@@ -526,6 +540,15 @@ private fun MultitrackScreen(
                     Icon(Icons.Default.Stop, null, tint = Orange)
                     Text("Stopp", color = Color.White)
                 }
+            }
+            OutlinedButton(
+                onClick = { onMixdown(activeProject) },
+                enabled = activeProject.tracks.any { !it.muted } && !isMixPlaying,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Default.SaveAlt, null, tint = Orange)
+                Spacer(Modifier.width(8.dp))
+                Text("Mix als WAV exportieren")
             }
             if (activeProject.tracks.isEmpty()) EmptyState("Noch keine Spuren. Füge unten importierte Audiodateien hinzu.")
             activeProject.tracks.forEachIndexed { index, track ->
@@ -579,7 +602,7 @@ private fun MultitrackScreen(
                     TextButton(onClick = { onAddTrack(file) }) { Text("＋ Spur", color = Orange) }
                 }
             }
-            Tile("MEHRSPUR-VORSCHAU", "Mehrspur-Vorschau mit Startposition, Lautstärke, Links/Rechts-Pan sowie Stumm- und Solo-Modus. Solo schaltet die übrigen Spuren während der Vorschau aus. Ein gerenderter WAV-Mixdown und Effekte folgen als nächster Schritt.", Icons.Default.Info)
+            Tile("WAV-MIXDOWN", "Exportiert aktive WAV-Spuren zu einer gemeinsamen Stereo-WAV-Datei mit Startposition, Lautstärke, Pan sowie Solo/Stumm. Unterstützt werden derzeit unkomprimierte 16-Bit-PCM-WAV-Dateien. MP3, FLAC und M4A müssen vorher in WAV umgewandelt werden.", Icons.Default.Info)
         }
     }
 }
