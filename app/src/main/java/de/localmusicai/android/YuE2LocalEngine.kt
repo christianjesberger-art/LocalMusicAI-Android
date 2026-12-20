@@ -245,13 +245,13 @@ object YuE2LocalEngine {
         val audio = resultAudio("$BASE/job?id=$synthId&result=1")
         audioDir.mkdirs()
         val safe = title.replace(Regex("[^A-Za-z0-9ÄÖÜäöüß _-]"), "_").trim().take(48).ifBlank { "Remix" }
-        val out = File(audioDir, "\${safe}_Remix_\${System.currentTimeMillis()}.mp3")
+        val out = File(audioDir, "${safe}_Remix_${System.currentTimeMillis()}.mp3")
         out.writeBytes(audio); require(out.length() > 4096L) { "Die Remix-Datei ist unvollständig." }
         return out
     }
 
     private fun uploadAudioJob(endpoint: String, source: File): String {
-        val boundary = "----LocalMusicAI\${System.currentTimeMillis()}"
+        val boundary = "----LocalMusicAI${System.currentTimeMillis()}"
         val mime = if (source.extension.equals("wav", true)) "audio/wav" else "audio/mpeg"
         val c = (URL(endpoint).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"; doOutput = true; connectTimeout = 30000; readTimeout = 300000
@@ -261,7 +261,7 @@ object YuE2LocalEngine {
         try {
             c.outputStream.use { out ->
                 out.write("--$boundary\r\n".toByteArray())
-                out.write("Content-Disposition: form-data; name=\"audio\"; filename=\"\${source.name}\"\r\n".toByteArray())
+                out.write("Content-Disposition: form-data; name=\"audio\"; filename=\"${source.name}\"\r\n".toByteArray())
                 out.write("Content-Type: $mime\r\n\r\n".toByteArray())
                 source.inputStream().use { it.copyTo(out) }
                 out.write("\r\n--$boundary--\r\n".toByteArray())
@@ -279,7 +279,7 @@ object YuE2LocalEngine {
             val state = json("$BASE/job?id=$id", "GET", null)
             when (state.optString("status")) {
                 "done", "failed", "cancelled" -> return state
-                else -> progress("$label · \${((i + 1) * 3) / 60} min")
+                else -> progress("$label · ${((i + 1) * 3) / 60} min")
             }
         }
         error("$label dauert länger als 90 Minuten.")
