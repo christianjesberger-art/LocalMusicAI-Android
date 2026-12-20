@@ -53,7 +53,29 @@ object YuE2LocalEngine {
             if (code !in 200..299) error("$label Download HTTP $code")
             val append = code == 206 && offset > 0
             if (!append) { offset = 0; part.delete() }
-            c.inputStream.use { input -> FileOutputStream(part, append).use { output -> input.copyTo(output); output.fd.sync() } }
+            val total = c.getHeaderFieldLong("Content-Length", -1L).let { if (it > 0) it + offset else -1L }
+            val started = System.currentTimeMillis()
+            var last = 0L
+            var count = offset
+            c.inputStream.use { input -> FileOutputStream(part, append).use { output ->
+                val buffer = ByteArray(1024 * 1024)
+                while (true) {
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    output.write(buffer, 0, n)
+                    count += n
+                    val now = System.currentTimeMillis()
+                    if (now - last >= 500 || (total > 0 && count >= total)) {
+                        val elapsed = ((now - started).coerceAtLeast(1L)) / 1000.0
+                        val speed = (count - offset) / elapsed
+                        val percent = if (total > 0) "${count * 100 / total} %" else "${count / 1024 / 1024} MB"
+                        val eta = if (total > 0 && speed > 0) " · noch ${formatEta(((total - count).coerceAtLeast(0L) / speed).toLong())}" else ""
+                        progress("$label: $percent$eta")
+                        last = now
+                    }
+                }
+                output.fd.sync()
+            } }
         } finally { c.disconnect() }
         require(part.length() >= minimumBytes) { "$label ist unvollständig heruntergeladen." }
         target.delete(); check(part.renameTo(target)) { "$label konnte nicht gespeichert werden." }
@@ -301,7 +323,7 @@ object YuE2LocalEngine {
         val bodyStart = start + 4
         val end = indexOf(bytes, "\r\n--yue2-batch-boundary".toByteArray(), bodyStart)
         require(end > bodyStart) { "Songdaten fehlen." }
-        return JSONObject(String(bytes, bodyStart, end - bodyStart, Charsets.UTF_8))
+        return JSONObject(String(bytes.copyOfRange(bodyStart, end), Charsets.UTF_8))
     }
 
 
