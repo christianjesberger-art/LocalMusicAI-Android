@@ -27,7 +27,9 @@ jobs:
       - name: Install required Android SDK packages
         run: |
           yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses || true
-          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-35" "build-tools;35.0.0" "platform-tools" "ndk;27.2.12479018" "cmake;3.22.1"
+      - name: Build native YuE2 Android engine
+        run: bash engine/build-android.sh
       - name: Build debug APK
         run: gradle --no-daemon --max-workers=2 assembleDebug
       - uses: actions/upload-artifact@v4

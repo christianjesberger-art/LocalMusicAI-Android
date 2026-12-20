@@ -1,21 +1,25 @@
 # Local Music AI – Android
 
-Offline-first Android music studio prototype (Kotlin + Jetpack Compose).
+Offline-first Android music studio. All projects, recordings and generated songs are stored locally.
 
-## Implemented
-- Dark charcoal/orange Android UI.
-- Audio import through Android's document picker; supported audio is copied into private app storage.
-- Local project creation and listing.
-- Applio/RVC asset file import into a local voice library.
+## Local AI song generation
+- YuE2 3B runs on the Android phone itself through the yue2.cpp / GGML native engine. No desktop computer, cloud inference, account, API key, or per-song fee is required.
+- The Studio downloads two model files once: YuE2-3B-Q5_K_M (about 2.62 GB) and YuE2-Vae-F32 (about 530 MB). Downloads resume after interruption and are checked with SHA-256.
+- After the one-time model download, song generation works offline. The model weights are published under CC BY-NC 4.0: free for non-commercial use with attribution; commercial use requires separate permission.
+- The engine is built for ARM64 Android and starts inside the app process. The initial CPU backend is selected for broad compatibility; GPU acceleration is not yet enabled.
+- Full-song generation accepts style tags, lyrics, duration and vocal/instrumental prompts. BPM, language and voice type are included in the style prompt rather than independent hard controls.
+
+## Existing studio
+- Dark charcoal/orange Compose UI.
+- Audio import, playback, local projects and Applio/RVC asset storage.
 - Multitrack projects with synchronized preview, start offsets, gain, pan, mute and solo.
-- Stereo 16-bit PCM WAV mixdown, processed in small blocks to limit memory use.
-- Local MP3 export of the finished mix using the LAME encoder at 192 kbit/s.
+- Stereo 16-bit PCM WAV mixdown and local MP3 export.
 
-## Song remix / generation\n- Studio can select an imported source song, set a new style, mood, lyrics, BPM, duration, vocal type and language, then submit a cover/remix job to an ACE-Step 1.5 server.\n- The app uploads the source audio, polls the server job and downloads the finished audio into the local library. Configure the reachable ACE-Step server URL in the Studio screen. The AI model runs on that server, not on the Android device.\n\n## Current export limits
-- The multitrack renderer currently accepts uncompressed PCM WAV sources (16-bit, mono or stereo, 8–192 kHz).
-- MP3 export first renders the same WAV mix and then encodes it locally to 192 kbit/s MP3.
-- MP3, FLAC and M4A source decoding/conversion for multitrack rendering is not yet included.
-- Music generation, actual RVC inference and stem separation are not yet implemented. Importing model files does not mean they are executable; mobile runtime compatibility and performance must be verified on the target device.
+## Current limitations
+- YuE2 source-audio remix requires additional transcription/tokenization models and is not yet wired into this first local generation integration.
+- Actual RVC inference, stem separation and track DSP effects (EQ/reverb/echo) are not yet implemented.
+- The model needs several GB of storage and substantial free RAM; keep the phone cool and begin with shorter songs. Generation can take several minutes or longer.
+- YuE2 model weights are CC BY-NC 4.0. This build is not licensed for commercial use of those weights.
 
 ## Build
-JDK 17, Gradle 8.10.2, Android SDK 35. Run `gradle assembleDebug`.
+GitHub Actions uses JDK 17, Android SDK 35 and NDK 27.2.12479018. The native engine source and GGML submodule are pinned to known revisions in `engine/build-android.sh`.

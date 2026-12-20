@@ -37,6 +37,7 @@ class LocalStore(private val context: Context) {
     private val synthDir = File(modelDir, "synth").apply { mkdirs() }
     private val hubertDir = File(modelDir, "hubert").apply { mkdirs() }
     private val pitchDir = File(modelDir, "pitch").apply { mkdirs() }
+    private val yueModelDir = File(root, "yue2_models").apply { mkdirs() }
 
     fun import(uri: Uri, voice: Boolean): File {
         val name = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
@@ -89,6 +90,15 @@ class LocalStore(private val context: Context) {
     fun voices(): List<File> = voiceDir.listFiles()?.filter { it.isFile }?.sortedBy { it.name.lowercase() } ?: emptyList()
     fun audio(): List<File> = audioDir.listFiles()?.filter { it.isFile }?.sortedByDescending { it.lastModified() } ?: emptyList()
     fun projects(): List<File> = projectDir.listFiles()?.filter { it.isFile }?.sortedByDescending { it.lastModified() } ?: emptyList()
+
+    fun yueModelsReady(): Boolean = YuE2LocalEngine.modelsReady(yueModelDir)
+
+    fun downloadYueModels(onProgress: (String) -> Unit) =
+        YuE2LocalEngine.downloadModels(yueModelDir, onProgress)
+
+    fun generateYueSong(title: String, style: String, mood: String, lyrics: String, bpm: Int,
+        duration: Int, voice: String, language: String, onProgress: (String) -> Unit): File =
+        YuE2LocalEngine.generate(yueModelDir, audioDir, title, style, mood, lyrics, bpm, duration, voice, language, onProgress)
 
     fun aceStepUrl(): String = context.getSharedPreferences("local_music_ai_settings", Context.MODE_PRIVATE)
         .getString("acestep_server_url", "") ?: ""
