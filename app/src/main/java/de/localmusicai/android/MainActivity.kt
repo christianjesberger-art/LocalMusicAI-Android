@@ -3,6 +3,7 @@ package de.localmusicai.android
 import android.net.Uri
 import android.media.MediaPlayer
 import android.os.Bundle
+import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -27,6 +28,7 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -45,6 +47,9 @@ class MainActivity : ComponentActivity() {
     private var currentPosition by mutableIntStateOf(0)
     private var audioDuration by mutableIntStateOf(0)
     private var currentTrack by mutableStateOf("")
+    private val mixPlayers = mutableListOf<MediaPlayer>()
+    private var mixStartJob: Job? = null
+    private var isMixPlaying by mutableStateOf(false)
 
     private fun playAudio(file: File) {
         runCatching {
@@ -98,6 +103,69 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+
+    private fun playMixProject(project: MixProject) {
+        stopMixPlayback()
+        val tracks = project.tracks.filter { !it.muted && File(it.path).exists() }
+        if (tracks.isEmpty()) {
+            status = "Keine abspielbaren, nicht stummgeschalteten Spuren im Projekt."
+            return
+        }
+        runCatching {
+            val prepared = mutableListOf<Pair<MixTrack, MediaPlayer>>()
+            var readyCount = 0
+            var schedulingStarted = false
+            tracks.forEach { track ->
+                val player = MediaPlayer()
+                mixPlayers.add(player)
+                player.setVolume(track.gain.coerceIn(0f, 2f), track.gain.coerceIn(0f, 2f))
+                player.setDataSource(track.path)
+                player.setOnPreparedListener {
+                    readyCount++
+                    if (readyCount == tracks.size && !schedulingStarted) {
+                        schedulingStarted = true
+                        isMixPlaying = true
+                        status = "Mehrspur-Wiedergabe: " + tracks.size + " Spuren"
+                        val origin = SystemClock.elapsedRealtime()
+                        mixStartJob = lifecycleScope.launch {
+                            prepared.sortedBy { it.first.offsetMs }.forEach { (item, readyPlayer) ->
+                                val wait = origin + item.offsetMs - SystemClock.elapsedRealtime()
+                                if (wait > 0) delay(wait)
+                                if (mixPlayers.contains(readyPlayer)) {
+                                    runCatching { readyPlayer.start() }.onFailure {
+                                        status = "Eine Spur konnte nicht gestartet werden: " + it.message
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                player.setOnErrorListener { failed, _, _ ->
+                    status = "Fehler in Spur " + track.name
+                    failed.release()
+                    mixPlayers.remove(failed)
+                    true
+                }
+                prepared.add(track to player)
+                player.prepareAsync()
+            }
+        }.onFailure {
+            stopMixPlayback()
+            status = "Mehrspur-Wiedergabe fehlgeschlagen: " + it.message
+        }
+    }
+
+    private fun stopMixPlayback() {
+        mixStartJob?.cancel()
+        mixStartJob = null
+        mixPlayers.toList().forEach { player ->
+            runCatching { player.stop() }
+            runCatching { player.release() }
+        }
+        mixPlayers.clear()
+        isMixPlaying = false
+    }
+
     private fun togglePlayback() {
         val player = mediaPlayer ?: return
         runCatching {
@@ -137,6 +205,7 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         mediaPlayer?.release()
         mediaPlayer = null
+        stopMixPlayback()
         super.onDestroy()
     }
 
@@ -276,6 +345,9 @@ class MainActivity : ComponentActivity() {
                                 refresh++
                             },
                             onPlayTrack = { playAudio(it) },
+                            onPlayProject = { playMixProject(it) },
+                            onStopProject = { stopMixPlayback() },
+                            isMixPlaying = isMixPlaying,
                             refresh = refresh
                         )
                         "Stimmen" -> VoicesScreen(
@@ -406,6 +478,9 @@ private fun MultitrackScreen(
     onUpdateTrack: (MixTrack) -> Unit,
     onRemoveTrack: (String) -> Unit,
     onPlayTrack: (File) -> Unit,
+    onPlayProject: (MixProject) -> Unit,
+    onStopProject: () -> Unit,
+    isMixPlaying: Boolean,
     refresh: Int
 ) {
     Column(
@@ -436,6 +511,17 @@ private fun MultitrackScreen(
             Divider(color = Color.White.copy(alpha = .10f))
             Text(activeProject.name, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
             Text("TIMELINE · " + activeProject.tracks.size + " SPUREN", color = Orange, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { onPlayProject(activeProject) }, enabled = activeProject.tracks.any { !it.muted }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColors(containerColor = Orange)) {
+                    Icon(Icons.Default.PlayArrow, null, tint = Color.Black)
+                    Spacer(Modifier.width(5.dp))
+                    Text("Gemeinsam abspielen", color = Color.Black, maxLines = 1)
+                }
+                OutlinedButton(onClick = onStopProject, enabled = isMixPlaying, modifier = Modifier.weight(.55f)) {
+                    Icon(Icons.Default.Stop, null, tint = Orange)
+                    Text("Stopp", color = Color.White)
+                }
+            }
             if (activeProject.tracks.isEmpty()) EmptyState("Noch keine Spuren. Füge unten importierte Audiodateien hinzu.")
             activeProject.tracks.forEachIndexed { index, track ->
                 val source = File(track.path)
@@ -479,7 +565,7 @@ private fun MultitrackScreen(
                     TextButton(onClick = { onAddTrack(file) }) { Text("＋ Spur", color = Orange) }
                 }
             }
-            Tile("HINWEIS ZUR TIMELINE", "Spuren, Startposition, Lautstärke und Stummschaltung werden lokal gespeichert. Synchronisierte Mehrspur-Wiedergabe, Effekte und gemeinsamer Mixdown werden als nächster Audio-Engine-Schritt ergänzt.", Icons.Default.Info)
+            Tile("MEHRSPUR-VORSCHAU", "Die Spuren starten jetzt gemeinsam mit ihrer eingestellten Startposition und Lautstärke. Stummgeschaltete Spuren werden ausgelassen. Ein gerenderter WAV-Mixdown und Effekte folgen als nächster Schritt.", Icons.Default.Info)
         }
     }
 }
