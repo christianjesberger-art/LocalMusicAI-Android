@@ -36,6 +36,25 @@ class LocalStore(private val context: Context) {
     fun audio(): List<File> = audioDir.listFiles()?.filter { it.isFile }?.sortedByDescending { it.lastModified() } ?: emptyList()
     fun projects(): List<File> = projectDir.listFiles()?.filter { it.isFile }?.sortedByDescending { it.lastModified() } ?: emptyList()
 
+    fun saveSongDraft(title: String, style: String, mood: String, lyrics: String, bpm: Int, duration: Int, voice: String): File {
+        val safeTitle = title.trim().ifBlank { "Songidee" }
+            .replace(Regex("[^A-Za-z0-9._ -]"), "_").take(48)
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.GERMANY).format(Date())
+        val target = File(projectDir, "${stamp}_${safeTitle}.songdraft")
+        val content = buildString {
+            appendLine("title=$safeTitle")
+            appendLine("style=${style.replace("\\n", " ").trim()}")
+            appendLine("mood=${mood.replace("\\n", " ").trim()}")
+            appendLine("bpm=$bpm")
+            appendLine("duration_seconds=$duration")
+            appendLine("voice=$voice")
+            appendLine("[lyrics]")
+            append(lyrics)
+        }
+        target.writeText(content)
+        return target
+    }
+
     fun createProject(): File {
         val stamp = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.GERMANY).format(Date())
         return File(projectDir, "Projekt_$stamp.project").apply {
