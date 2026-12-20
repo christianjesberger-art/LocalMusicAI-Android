@@ -18,8 +18,10 @@ object YuE2LocalEngine {
     private const val VAE = "YuE2-Vae-F32.gguf"
     private const val MERT = "MERT-v2-FullSong-Q8_0.gguf"
     private const val TOKENIZER = "yue2-mothersuperior-realaudio-tokenizer-v4-Q8_0.gguf"
+    private const val TRANSCRIBER = "SheetSage2-Q8_0.gguf"
     private const val MERT_URL = "https://huggingface.co/Serveurperso/YuE2-GGUF/resolve/main/$MERT"
     private const val TOKENIZER_URL = "https://huggingface.co/Serveurperso/YuE2-GGUF/resolve/main/$TOKENIZER"
+    private const val TRANSCRIBER_URL = "https://huggingface.co/Serveurperso/YuE2-GGUF/resolve/main/$TRANSCRIBER"
     private const val MODEL_URL = "https://huggingface.co/Serveurperso/YuE2-GGUF/resolve/main/$MODEL"
     private const val VAE_URL = "https://huggingface.co/Serveurperso/YuE2-GGUF/resolve/main/$VAE"
     private const val MODEL_SHA = "cd3efd250b734a229172800f08f33a893ad1f66b521666e176cdae4a0729b281"
@@ -35,12 +37,14 @@ object YuE2LocalEngine {
 
     fun remixModelsReady(dir: File): Boolean =
         File(dir, MERT).let { it.isFile && it.length() >= 850_000_000L } &&
-        File(dir, TOKENIZER).let { it.isFile && it.length() >= 40_000_000L }
+        File(dir, TOKENIZER).let { it.isFile && it.length() >= 40_000_000L } &&
+        File(dir, TRANSCRIBER).let { it.isFile && it.length() >= 90_000_000L }
 
     fun downloadRemixModels(dir: File, progress: (String) -> Unit) {
         dir.mkdirs()
         downloadAux(MERT_URL, File(dir, MERT), "Audio-Encoder", 850_000_000L, progress)
         downloadAux(TOKENIZER_URL, File(dir, TOKENIZER), "Remix-Tokenizer", 40_000_000L, progress)
+        downloadAux(TRANSCRIBER_URL, File(dir, TRANSCRIBER), "Melodie-Erkennung", 90_000_000L, progress)
     }
 
     private fun downloadAux(url: String, target: File, label: String, minimumBytes: Long, progress: (String) -> Unit) {
@@ -174,7 +178,7 @@ object YuE2LocalEngine {
                             (arrayOf("yue-server", "--host", "127.0.0.1", "--port", "8087",
                                 "--model", File(dir, MODEL).absolutePath, "--vae", File(dir, VAE).absolutePath,
                                 "--device", "CPU", "--max-batch", "1", "--max-seq", "8192") +
-                    if (remixModelsReady(dir)) arrayOf("--tokenizer", File(dir, TOKENIZER).absolutePath) else emptyArray()),
+                    if (remixModelsReady(dir)) arrayOf("--tokenizer", File(dir, TOKENIZER).absolutePath, "--transcriber", File(dir, TRANSCRIBER).absolutePath) else emptyArray()),
                             log.absolutePath
                         )
                     } catch (e: Throwable) {
@@ -248,6 +252,12 @@ object YuE2LocalEngine {
         require(source.isFile && source.length() > 4096L) { "Die Quelldatei ist leer oder fehlt." }
         require(source.extension.lowercase() in setOf("mp3", "wav")) { "Für Remix werden MP3 oder WAV benötigt." }
         start(dir, progress)
+        progress("Melodie und Akkorde des Originals werden erkannt …")
+        val score = runCatching {
+            val scoreId = uploadAudioJob("$BASE/transcribe", source)
+            val scoreState = waitJob(scoreId, "Melodie wird erkannt", progress)
+            if (scoreState.optString("status") == "done") multipartJson(getBytes("$BASE/job?id=$scoreId&result=1")).optString("abc") else ""
+        }.getOrDefault("")
         progress("Originalsong wird lokal analysiert …")
         val tokenId = uploadAudioJob("$BASE/tokenize", source)
         val tokenState = waitJob(tokenId, "Audio wird analysiert", progress)
@@ -259,6 +269,7 @@ object YuE2LocalEngine {
             .put("lyrics", lyrics).put("cot", "full").put("duration", duration.coerceIn(10, 360).toDouble())
             .put("steps", 8).put("output_format", "mp3").put("mp3_bitrate", 192)
             .put("source_tokens", codes).put("source_start", sourceStart.coerceAtLeast(0.0)).put("source_end", sourceEnd)
+        if (score.isNotBlank()) request.put("abc", score)
         val synthId = json("$BASE/synth", "POST", request.toString()).optString("id")
         require(synthId.isNotBlank()) { "YuE2 hat keinen Remix-Auftrag zurückgegeben." }
         val done = waitJob(synthId, "Neue Songversion wird komponiert", progress)
