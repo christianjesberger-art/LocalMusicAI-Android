@@ -372,7 +372,7 @@ class MainActivity : ComponentActivity() {
                             onDownloadModels = {
                                 lifecycleScope.launch {
                                     isDownloadingRemixModels = true
-                                    status = "Remix-Modelle werden heruntergeladen (zusätzlich ca. 950 MB) …"
+                                    status = "Remix-Modelle werden heruntergeladen (zusätzlich ca. 1,1 GB) …"
                                     val result = runCatching {
                                         withContext(Dispatchers.IO) {
                                             store.downloadYueRemixModels { message ->
@@ -674,7 +674,7 @@ private fun RemixScreen(
                 if (isDownloadingModels) CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Orange, strokeWidth = 2.dp)
                 else Icon(Icons.Default.Download, null, tint = Orange)
                 Spacer(Modifier.width(8.dp))
-                Text(if (isDownloadingModels) "Remix-Modelle werden geladen …" else "Lokale Remix-Modelle herunterladen (ca. 950 MB)")
+                Text(if (isDownloadingModels) "Remix-Modelle werden geladen …" else "Lokale Remix-Modelle herunterladen (ca. 1,1 GB)")
             }
         } else {
             Text("✓ Remix-Modelle installiert · Verarbeitung lokal", color = Color(0xFFB7E4C7), fontSize = 12.sp)
