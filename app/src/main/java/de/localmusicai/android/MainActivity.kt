@@ -184,15 +184,17 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun MusicApp() {
         var tab by remember { mutableStateOf("Studio") }
+        var activeMixProject by remember { mutableStateOf<MixProject?>(null) }
         MaterialTheme(colorScheme = darkColorScheme(primary = Orange, background = Bg, surface = CardBg)) {
             Scaffold(
                 containerColor = Bg,
                 bottomBar = {
                     NavigationBar(containerColor = CardBg) {
-                        listOf("Studio", "Remix", "Stimmen", "Projekte").forEach { label ->
+                        listOf("Studio", "Remix", "Mehrspur", "Stimmen", "Projekte").forEach { label ->
                             val icon = when (label) {
                                 "Studio" -> Icons.Default.AutoAwesome
                                 "Remix" -> Icons.Default.GraphicEq
+                                "Mehrspur" -> Icons.Default.Timeline
                                 "Stimmen" -> Icons.Default.RecordVoiceOver
                                 else -> Icons.Default.FolderOpen
                             }
@@ -237,6 +239,44 @@ class MainActivity : ComponentActivity() {
                                 refresh++
                             }
                         }, refresh)
+
+                        "Mehrspur" -> MultitrackScreen(
+                            projects = store.mixProjects(),
+                            audioFiles = store.audio(),
+                            activeProject = activeMixProject,
+                            onCreateProject = {
+                                val file = store.createMixProject("Neues Musikprojekt")
+                                activeMixProject = store.loadMixProject(file)
+                                status = "Mehrspurprojekt angelegt"
+                                refresh++
+                            },
+                            onOpenProject = { file ->
+                                runCatching { store.loadMixProject(file) }.onSuccess {
+                                    activeMixProject = it
+                                    status = "Projekt geöffnet: " + it.name
+                                }.onFailure { status = "Projekt konnte nicht geöffnet werden: " + it.message }
+                                refresh++
+                            },
+                            onAddTrack = { audio ->
+                                activeMixProject?.let { project ->
+                                    runCatching { store.addMixTrack(project.file, audio) }.onSuccess {
+                                        activeMixProject = it
+                                        status = "Spur hinzugefügt: " + audio.name
+                                    }.onFailure { status = "Spur konnte nicht hinzugefügt werden: " + it.message }
+                                    refresh++
+                                }
+                            },
+                            onUpdateTrack = { track ->
+                                activeMixProject?.let { project -> activeMixProject = store.updateMixTrack(project, track) }
+                                refresh++
+                            },
+                            onRemoveTrack = { trackId ->
+                                activeMixProject?.let { project -> activeMixProject = store.removeMixTrack(project, trackId) }
+                                refresh++
+                            },
+                            onPlayTrack = { playAudio(it) },
+                            refresh = refresh
+                        )
                         "Stimmen" -> VoicesScreen(
                             files = store.voices(),
                             models = store.rvcModels(),
@@ -350,6 +390,96 @@ private fun RemixScreen(files: List<File>, onImport: () -> Unit, onPlay: (File) 
             items(files, key = { it.name }) { file -> AudioFileRow(file, onPlay, onTrim) }
         }
         Tile("REMIX-ENGINE", "Stilübertragung und Neuarrangement sind noch nicht aktiviert.", Icons.Default.AutoAwesome)
+    }
+}
+
+
+@Composable
+private fun MultitrackScreen(
+    projects: List<File>,
+    audioFiles: List<File>,
+    activeProject: MixProject?,
+    onCreateProject: () -> Unit,
+    onOpenProject: (File) -> Unit,
+    onAddTrack: (File) -> Unit,
+    onUpdateTrack: (MixTrack) -> Unit,
+    onRemoveTrack: (String) -> Unit,
+    onPlayTrack: (File) -> Unit,
+    refresh: Int
+) {
+    Column(
+        Modifier.fillMaxSize().padding(18.dp).verticalScroll(androidx.compose.foundation.rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text("Mehrspur-Studio", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+        Text("Audiodateien als einzelne Spuren anordnen und vorbereiten.", color = Muted)
+        Button(onClick = onCreateProject, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Orange)) {
+            Icon(Icons.Default.Add, null, tint = Color.Black)
+            Spacer(Modifier.width(8.dp))
+            Text("Neues Mehrspurprojekt", color = Color.Black)
+        }
+        if (projects.isNotEmpty()) {
+            Text("GESPEICHERTE PROJEKTE", color = Orange, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            projects.forEach { file ->
+                Row(Modifier.fillMaxWidth().background(CardBg, RoundedCornerShape(12.dp)).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.FolderOpen, null, tint = Orange)
+                    Spacer(Modifier.width(8.dp))
+                    Text(file.nameWithoutExtension, color = Color.White, modifier = Modifier.weight(1f), maxLines = 1)
+                    TextButton(onClick = { onOpenProject(file) }) { Text("Öffnen", color = Orange) }
+                }
+            }
+        }
+        if (activeProject == null) {
+            EmptyState("Öffne ein gespeichertes Projekt oder lege ein neues an.")
+        } else {
+            Divider(color = Color.White.copy(alpha = .10f))
+            Text(activeProject.name, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Text("TIMELINE · " + activeProject.tracks.size + " SPUREN", color = Orange, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            if (activeProject.tracks.isEmpty()) EmptyState("Noch keine Spuren. Füge unten importierte Audiodateien hinzu.")
+            activeProject.tracks.forEachIndexed { index, track ->
+                val source = File(track.path)
+                Column(Modifier.fillMaxWidth().background(CardBg, RoundedCornerShape(14.dp)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text((index + 1).toString() + ".", color = Orange, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.width(8.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(track.name, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            Text(if (source.exists()) "Audiodatei verfügbar" else "Quelldatei fehlt", color = if (source.exists()) Muted else Color(0xFFFF8A80), fontSize = 10.sp)
+                        }
+                        IconButton(onClick = { if (source.exists()) onPlayTrack(source) }, enabled = source.exists()) {
+                            Icon(Icons.Default.PlayArrow, null, tint = Orange)
+                        }
+                        IconButton(onClick = { onRemoveTrack(track.id) }) {
+                            Icon(Icons.Default.DeleteOutline, null, tint = Muted)
+                        }
+                    }
+                    Text("Position: " + String.format(java.util.Locale.ROOT, "%.1f", track.offsetMs / 1000f) + " s", color = Muted, fontSize = 11.sp)
+                    Slider(value = track.offsetMs.toFloat(), onValueChange = { onUpdateTrack(track.copy(offsetMs = it.toInt())) }, valueRange = 0f..300000f, colors = SliderDefaults.colors(thumbColor = Orange, activeTrackColor = Orange))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Lautstärke", color = Muted, fontSize = 11.sp)
+                        Spacer(Modifier.width(8.dp))
+                        Text((track.gain * 100).toInt().toString() + " %", color = Color.White, fontSize = 11.sp)
+                    }
+                    Slider(value = track.gain, onValueChange = { onUpdateTrack(track.copy(gain = it.coerceIn(0f, 2f))) }, valueRange = 0f..2f, colors = SliderDefaults.colors(thumbColor = Orange, activeTrackColor = Orange))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = track.muted, onCheckedChange = { onUpdateTrack(track.copy(muted = it)) }, colors = CheckboxDefaults.colors(checkedColor = Orange))
+                        Text("Stumm", color = Muted, fontSize = 12.sp)
+                    }
+                }
+            }
+            Divider(color = Color.White.copy(alpha = .10f))
+            Text("AUDIODATEI ALS SPUR HINZUFÜGEN", color = Orange, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            if (audioFiles.isEmpty()) EmptyState("Importiere zuerst Audiodateien im Tab Remix.")
+            else audioFiles.forEach { file ->
+                Row(Modifier.fillMaxWidth().background(CardBg, RoundedCornerShape(11.dp)).padding(horizontal = 10.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.AudioFile, null, tint = Orange)
+                    Spacer(Modifier.width(8.dp))
+                    Text(file.name, color = Color.White, modifier = Modifier.weight(1f), maxLines = 1)
+                    TextButton(onClick = { onAddTrack(file) }) { Text("＋ Spur", color = Orange) }
+                }
+            }
+            Tile("HINWEIS ZUR TIMELINE", "Spuren, Startposition, Lautstärke und Stummschaltung werden lokal gespeichert. Synchronisierte Mehrspur-Wiedergabe, Effekte und gemeinsamer Mixdown werden als nächster Audio-Engine-Schritt ergänzt.", Icons.Default.Info)
+        }
     }
 }
 
