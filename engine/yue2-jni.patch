@@ -2,7 +2,9 @@ diff --git a/CMakeLists.txt b/CMakeLists.txt
 index 7a2ea75..2658b33 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -149,6 +149,17 @@ target_include_directories(yue-server PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+@@ -147,6 +147,16 @@
+ add_executable(yue-server tools/yue-server.cpp src/request.cpp src/model-store.cpp ${WEBUI_OUTPUT})
+ target_include_directories(yue-server PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
  target_link_libraries(yue-server PRIVATE yyjson httplib)
  link_ggml_backends(yue-server)
  
