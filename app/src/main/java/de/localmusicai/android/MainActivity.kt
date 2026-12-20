@@ -52,6 +52,8 @@ class MainActivity : ComponentActivity() {
     private var isMixPlaying by mutableStateOf(false)
     private var isGenerating by mutableStateOf(false)
     private var isDownloadingModels by mutableStateOf(false)
+    private var isRemixing by mutableStateOf(false)
+    private var isDownloadingRemixModels by mutableStateOf(false)
 
     private fun playAudio(file: File) {
         runCatching {
@@ -343,14 +345,67 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         )
-                        "Remix" -> RemixScreen(store.audio(), onImport = { audioPicker.launch(arrayOf("audio/*")) }, onPlay = { playAudio(it) }, onTogglePlayback = { togglePlayback() }, onStopPlayback = { stopPlayback() }, isPlaying = isPlaying, hasAudioLoaded = hasAudioLoaded, currentPosition = currentPosition, audioDuration = audioDuration, currentTrack = currentTrack, onSeek = { seekPlayback(it) }, onTrim = { file, start, end ->
-                            lifecycleScope.launch {
-                                status = "Audio wird geschnitten …"
-                                val result = runCatching { withContext(Dispatchers.IO) { store.trimAudioToM4a(file, start, end) } }
-                                status = result.fold({ "Schnitt exportiert: ${it.name}" }, { "Schnitt fehlgeschlagen: ${it.message}" })
-                                refresh++
-                            }
-                        }, refresh)
+                        "Remix" -> RemixScreen(
+                            files = store.audio(),
+                            onImport = { audioPicker.launch(arrayOf("audio/*")) },
+                            onPlay = { playAudio(it) },
+                            onTogglePlayback = { togglePlayback() },
+                            onStopPlayback = { stopPlayback() },
+                            isPlaying = isPlaying,
+                            hasAudioLoaded = hasAudioLoaded,
+                            currentPosition = currentPosition,
+                            audioDuration = audioDuration,
+                            currentTrack = currentTrack,
+                            onSeek = { seekPlayback(it) },
+                            onTrim = { file, start, end ->
+                                lifecycleScope.launch {
+                                    status = "Audio wird geschnitten …"
+                                    val result = runCatching { withContext(Dispatchers.IO) { store.trimAudioToM4a(file, start, end) } }
+                                    status = result.fold({ "Schnitt exportiert: ${it.name}" }, { "Schnitt fehlgeschlagen: ${it.message}" })
+                                    refresh++
+                                }
+                            },
+                            remixModelsReady = store.yueRemixModelsReady(),
+                            isRemixing = isRemixing,
+                            isDownloadingModels = isDownloadingRemixModels,
+                            status = status,
+                            onDownloadModels = {
+                                lifecycleScope.launch {
+                                    isDownloadingRemixModels = true
+                                    status = "Remix-Modelle werden heruntergeladen (zusätzlich ca. 950 MB) …"
+                                    val result = runCatching {
+                                        withContext(Dispatchers.IO) {
+                                            store.downloadYueRemixModels { message ->
+                                                lifecycleScope.launch(Dispatchers.Main) { status = message }
+                                            }
+                                        }
+                                    }
+                                    status = result.fold(
+                                        { "Remix-Modelle bereit. Bitte die App einmal vollständig schließen und neu öffnen." },
+                                        { "Remix-Modell-Download fehlgeschlagen: ${it.message}" }
+                                    )
+                                    isDownloadingRemixModels = false
+                                    refresh++
+                                }
+                            },
+                            onRemix = { file, style, lyrics, sourceStart, sourceEnd, duration ->
+                                lifecycleScope.launch {
+                                    isRemixing = true
+                                    status = "Remix-Engine startet …"
+                                    val result = runCatching {
+                                        withContext(Dispatchers.IO) {
+                                            store.generateYueRemix(file, file.nameWithoutExtension, style, lyrics, sourceStart, sourceEnd, duration) { message ->
+                                                lifecycleScope.launch(Dispatchers.Main) { status = message }
+                                            }
+                                        }
+                                    }
+                                    status = result.fold({ "Neue Songversion erstellt: ${it.name}" }, { "Remix fehlgeschlagen: ${it.message}" })
+                                    isRemixing = false
+                                    refresh++
+                                }
+                            },
+                            refresh = refresh
+                        )
 
                         "Mehrspur" -> MultitrackScreen(
                             projects = store.mixProjects(),
@@ -594,22 +649,45 @@ private fun StudioScreen(
 }
 
 @Composable
-private fun RemixScreen(files: List<File>, onImport: () -> Unit, onPlay: (File) -> Unit, onTogglePlayback: () -> Unit, onStopPlayback: () -> Unit, isPlaying: Boolean, hasAudioLoaded: Boolean, currentPosition: Int, audioDuration: Int, currentTrack: String, onSeek: (Int) -> Unit, onTrim: (File, Double, Double) -> Unit, refresh: Int) {
+private fun RemixScreen(
+    files: List<File>, onImport: () -> Unit, onPlay: (File) -> Unit, onTogglePlayback: () -> Unit,
+    onStopPlayback: () -> Unit, isPlaying: Boolean, hasAudioLoaded: Boolean, currentPosition: Int,
+    audioDuration: Int, currentTrack: String, onSeek: (Int) -> Unit,
+    onTrim: (File, Double, Double) -> Unit, remixModelsReady: Boolean, isRemixing: Boolean,
+    isDownloadingModels: Boolean, status: String, onDownloadModels: () -> Unit,
+    onRemix: (File, String, String, Double, Double, Int) -> Unit, refresh: Int
+) {
+    var selectedForRemix by remember { mutableStateOf<File?>(null) }
+    var remixStyle by remember { mutableStateOf("Pop, modern, emotional, powerful drums") }
+    var remixLyrics by remember { mutableStateOf("") }
+    var startText by remember { mutableStateOf("0") }
+    var endText by remember { mutableStateOf("-1") }
+    var durationText by remember { mutableStateOf("120") }
     Column(Modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Song Remix", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-        Text("Importiere MP3, WAV, FLAC, M4A, AAC, OGG oder OPUS.", color = Muted)
+        Text("Lade einen Song hoch, ändere Stil und Lyrics und erstelle eine neue Version direkt auf dem Smartphone.", color = Muted)
         Button(onClick = onImport, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Orange)) {
             Icon(Icons.Default.FileOpen, null, tint = Color.Black); Spacer(Modifier.width(8.dp)); Text("Song auswählen", color = Color.Black)
+        }
+        if (!remixModelsReady) {
+            OutlinedButton(onClick = onDownloadModels, enabled = !isDownloadingModels, modifier = Modifier.fillMaxWidth()) {
+                if (isDownloadingModels) CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Orange, strokeWidth = 2.dp)
+                else Icon(Icons.Default.Download, null, tint = Orange)
+                Spacer(Modifier.width(8.dp))
+                Text(if (isDownloadingModels) "Remix-Modelle werden geladen …" else "Lokale Remix-Modelle herunterladen (ca. 950 MB)")
+            }
+        } else {
+            Text("✓ Remix-Modelle installiert · Verarbeitung lokal", color = Color(0xFFB7E4C7), fontSize = 12.sp)
+        }
+        if (isRemixing || isDownloadingModels) {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = Orange)
+            Text(status, color = Muted, fontSize = 12.sp)
         }
         if (hasAudioLoaded) {
             Column(Modifier.fillMaxWidth().background(CardBg, RoundedCornerShape(14.dp)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(currentTrack, color = Color.White, fontWeight = FontWeight.SemiBold)
-                Slider(
-                    value = currentPosition.toFloat().coerceIn(0f, audioDuration.coerceAtLeast(1).toFloat()),
-                    onValueChange = { onSeek(it.toInt()) },
-                    valueRange = 0f..audioDuration.coerceAtLeast(1).toFloat(),
-                    colors = SliderDefaults.colors(thumbColor = Orange, activeTrackColor = Orange)
-                )
+                Slider(value = currentPosition.toFloat().coerceIn(0f, audioDuration.coerceAtLeast(1).toFloat()), onValueChange = { onSeek(it.toInt()) },
+                    valueRange = 0f..audioDuration.coerceAtLeast(1).toFloat(), colors = SliderDefaults.colors(thumbColor = Orange, activeTrackColor = Orange))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text(formatTime(currentPosition), color = Muted, fontSize = 11.sp)
                     Text(formatTime(audioDuration), color = Muted, fontSize = 11.sp)
@@ -618,21 +696,46 @@ private fun RemixScreen(files: List<File>, onImport: () -> Unit, onPlay: (File) 
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = onTogglePlayback, modifier = Modifier.weight(1f)) {
                     Icon(if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, null, tint = Orange)
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (isPlaying) "Pause" else "Weiter")
+                    Spacer(Modifier.width(6.dp)); Text(if (isPlaying) "Pause" else "Weiter")
                 }
                 OutlinedButton(onClick = onStopPlayback, modifier = Modifier.weight(1f)) {
-                    Icon(Icons.Default.Stop, null, tint = Orange)
-                    Spacer(Modifier.width(6.dp))
-                    Text("Stopp")
+                    Icon(Icons.Default.Stop, null, tint = Orange); Spacer(Modifier.width(6.dp)); Text("Stopp")
                 }
             }
         }
         if (files.isEmpty()) EmptyState("Noch keine Audiodateien importiert")
         else LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(files, key = { it.name }) { file -> AudioFileRow(file, onPlay, onTrim) }
+            items(files, key = { it.name }) { file -> AudioFileRow(file, onPlay, onTrim) { selectedForRemix = file } }
         }
-        Tile("REMIX-ENGINE", "Stilübertragung und Neuarrangement sind noch nicht aktiviert.", Icons.Default.AutoAwesome)
+        Tile("REMIX-ABLAUF", "Song auswählen → Stil und Lyrics anpassen → neue Version lokal erzeugen. Das Original bleibt unverändert. Der gewählte Quellabschnitt dient als musikalische Vorlage.", Icons.Default.AutoAwesome)
+    }
+    selectedForRemix?.let { file ->
+        AlertDialog(
+            onDismissRequest = { selectedForRemix = null },
+            title = { Text("Song neu interpretieren") },
+            text = {
+                Column(Modifier.heightIn(max = 520.dp).verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(file.name, color = Muted, fontSize = 12.sp)
+                    OutlinedTextField(value = remixStyle, onValueChange = { remixStyle = it }, label = { Text("Neuer Musikstil") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
+                    OutlinedTextField(value = remixLyrics, onValueChange = { remixLyrics = it }, label = { Text("Neue Lyrics (optional)") }, modifier = Modifier.fillMaxWidth(), minLines = 3)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(value = startText, onValueChange = { startText = it.filter { c -> c.isDigit() || c == '.' }.take(8) }, label = { Text("Start (Sek.)") }, modifier = Modifier.weight(1f), singleLine = true)
+                        OutlinedTextField(value = endText, onValueChange = { endText = it.filter { c -> c.isDigit() || c == '.' || c == '-' }.take(8) }, label = { Text("Ende (-1 = ganz)") }, modifier = Modifier.weight(1f), singleLine = true)
+                    }
+                    OutlinedTextField(value = durationText, onValueChange = { durationText = it.filter(Char::isDigit).take(3) }, label = { Text("Zieldauer (Sek.)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                    Text("Hinweis: Der Quellabschnitt wird als musikalischer Ausgangspunkt verwendet. MP3 und WAV werden unterstützt.", color = Muted, fontSize = 11.sp)
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = remixModelsReady && !isRemixing && startText.toDoubleOrNull() != null && endText.toDoubleOrNull() != null && durationText.toIntOrNull() != null,
+                    onClick = {
+                        val sourceEnd = endText.toDoubleOrNull() ?: -1.0
+                        selectedForRemix = null
+                        onRemix(file, remixStyle, remixLyrics, startText.toDoubleOrNull() ?: 0.0, sourceEnd, durationText.toIntOrNull() ?: 120)
+                    }) { Text("Neue Version erstellen", color = Orange) }
+            },
+            dismissButton = { TextButton(onClick = { selectedForRemix = null }) { Text("Abbrechen") } }
+        )
     }
 }
 
@@ -836,7 +939,7 @@ private fun ProjectsScreen(files: List<File>, onCreate: () -> Unit, refresh: Int
 
 
 @Composable
-private fun AudioFileRow(file: File, onPlay: (File) -> Unit, onTrim: (File, Double, Double) -> Unit) {
+private fun AudioFileRow(file: File, onPlay: (File) -> Unit, onTrim: (File, Double, Double) -> Unit, onRemix: (File) -> Unit) {
     var showTrim by remember(file.name) { mutableStateOf(false) }
     var startText by remember(file.name) { mutableStateOf("0") }
     var endText by remember(file.name) { mutableStateOf("30") }
@@ -850,6 +953,7 @@ private fun AudioFileRow(file: File, onPlay: (File) -> Unit, onTrim: (File, Doub
             Text(file.name, color = Color.White, fontWeight = FontWeight.SemiBold)
             Text(String.format(java.util.Locale.getDefault(), "%.1f MB", file.length() / 1024f / 1024f), color = Muted, fontSize = 11.sp)
         }
+        TextButton(onClick = { onRemix(file) }, contentPadding = PaddingValues(horizontal = 6.dp)) { Text("Remix", color = Orange, fontSize = 11.sp) }
         IconButton(onClick = { showTrim = true }) {
             Icon(Icons.Default.ContentCut, contentDescription = "Audio schneiden", tint = Orange)
         }
