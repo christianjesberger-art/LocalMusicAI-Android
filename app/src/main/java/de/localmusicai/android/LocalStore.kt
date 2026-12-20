@@ -13,6 +13,10 @@ class LocalStore(private val context: Context) {
     private val audioDir = File(root, "audio").apply { mkdirs() }
     private val voiceDir = File(root, "voices").apply { mkdirs() }
     private val projectDir = File(root, "projects").apply { mkdirs() }
+    private val modelDir = File(root, "rvc_models").apply { mkdirs() }
+    private val synthDir = File(modelDir, "synth").apply { mkdirs() }
+    private val hubertDir = File(modelDir, "hubert").apply { mkdirs() }
+    private val pitchDir = File(modelDir, "pitch").apply { mkdirs() }
 
     fun import(uri: Uri, voice: Boolean): File {
         val name = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
@@ -31,6 +35,36 @@ class LocalStore(private val context: Context) {
         }
         return target
     }
+
+    fun importRvcModel(uri: Uri, slot: String): File {
+        require(slot in setOf("synth", "hubert", "pitch")) { "Unbekannter Modellplatz." }
+        val name = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+            if (it.moveToFirst()) it.getString(0) else null
+        } ?: "model.onnx"
+        val safeName = name.substringAfterLast('/').replace(Regex("[^A-Za-z0-9._ -]"), "_")
+        require(safeName.endsWith(".onnx", ignoreCase = true)) {
+            "Für den Modellplatz wird eine ONNX-Datei benötigt. Applio .pth/.index-Dateien bleiben separat importierbar."
+        }
+        val folder = when (slot) {
+            "synth" -> synthDir
+            "hubert" -> hubertDir
+            else -> pitchDir
+        }
+        val target = File(folder, safeName).let {
+            if (it.exists()) File(folder, "${System.currentTimeMillis()}_$safeName") else it
+        }
+        context.contentResolver.openInputStream(uri).use { input ->
+            requireNotNull(input) { "Modell-Datei konnte nicht geöffnet werden." }
+            target.outputStream().use { output -> input.copyTo(output) }
+        }
+        return target
+    }
+
+    fun rvcModels(): Map<String, List<File>> = mapOf(
+        "synth" to (synthDir.listFiles()?.filter { it.isFile } ?: emptyList()),
+        "hubert" to (hubertDir.listFiles()?.filter { it.isFile } ?: emptyList()),
+        "pitch" to (pitchDir.listFiles()?.filter { it.isFile } ?: emptyList())
+    )
 
     fun voices(): List<File> = voiceDir.listFiles()?.filter { it.isFile }?.sortedBy { it.name.lowercase() } ?: emptyList()
     fun audio(): List<File> = audioDir.listFiles()?.filter { it.isFile }?.sortedByDescending { it.lastModified() } ?: emptyList()
