@@ -297,18 +297,18 @@ class MainActivity : ComponentActivity() {
                     when (tab) {
                         "Studio" -> StudioScreen(
                             audioFiles = store.audio(),
-                            serverUrl = store.aceStepUrl(),
+                            apiKey = store.falApiKey(),
                             isGenerating = isGenerating,
                             onImport = { audioPicker.launch(arrayOf("audio/*")) },
-                            onSaveServerUrl = { store.saveAceStepUrl(it) },
-                            onGenerateCover = { source, endpoint, style, mood, lyrics, bpm, duration, voice, language ->
+                            onSaveApiKey = { store.saveFalApiKey(it) },
+                            onGenerateSong = { source, apiKey, title, style, mood, lyrics, bpm, duration, voice, language ->
                                 lifecycleScope.launch {
                                     isGenerating = true
-                                    store.saveAceStepUrl(endpoint)
-                                    status = "Song wird an ACE-Step übertragen …"
+                                    store.saveFalApiKey(apiKey)
+                                    status = "Song-Erstellung wird vorbereitet …"
                                     val result = runCatching {
                                         withContext(Dispatchers.IO) {
-                                            store.generateCover(source, endpoint, style, mood, lyrics, bpm, duration, voice, language) { message ->
+                                            store.generateCover(source, apiKey, title, style, mood, lyrics, bpm, duration, voice, language) { message ->
                                                 lifecycleScope.launch(Dispatchers.Main) { status = message }
                                             }
                                         }
@@ -425,11 +425,11 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun StudioScreen(
     audioFiles: List<File>,
-    serverUrl: String,
+    apiKey: String,
     isGenerating: Boolean,
     onImport: () -> Unit,
-    onSaveServerUrl: (String) -> Unit,
-    onGenerateCover: (File, String, String, String, String, Int, Int, String, String) -> Unit,
+    onSaveApiKey: (String) -> Unit,
+    onGenerateSong: (File?, String, String, String, String, String, Int, Int, String, String) -> Unit,
     onSaveDraft: (String, String, String, String, Int, Int, String) -> Unit
 ) {
     var title by remember { mutableStateOf("Meine Songidee") }
@@ -443,9 +443,9 @@ private fun StudioScreen(
     var voiceMenu by remember { mutableStateOf(false) }
     var languageMenu by remember { mutableStateOf(false) }
     var sourceMenu by remember { mutableStateOf(false) }
-    var endpoint by remember(serverUrl) { mutableStateOf(serverUrl) }
+    var key by remember(apiKey) { mutableStateOf(apiKey) }
     var selectedPath by remember { mutableStateOf("") }
-    val selectedSource = audioFiles.firstOrNull { it.absolutePath == selectedPath } ?: audioFiles.firstOrNull()
+    val selectedSource = audioFiles.firstOrNull { it.absolutePath == selectedPath }
 
     Column(
         Modifier.fillMaxSize().padding(horizontal = 18.dp).verticalScroll(androidx.compose.foundation.rememberScrollState()),
@@ -467,6 +467,7 @@ private fun StudioScreen(
                 Icon(Icons.Default.ArrowDropDown, null, tint = Orange)
             }
             DropdownMenu(expanded = sourceMenu, onDismissRequest = { sourceMenu = false }) {
+                DropdownMenuItem(text = { Text("Ohne Quelldatei – neuer Song") }, onClick = { selectedPath = ""; sourceMenu = false })
                 audioFiles.forEach { file ->
                     DropdownMenuItem(
                         text = { Text(file.name, maxLines = 1) },
@@ -478,7 +479,7 @@ private fun StudioScreen(
         if (selectedSource != null) {
             Text("Quelle: ${selectedSource.name}", color = Orange, fontSize = 11.sp)
         } else {
-            Text("Bitte zuerst einen Song hochladen.", color = Muted, fontSize = 12.sp)
+            Text("Optional: einen Song als Remix-Vorlage auswählen – oder ohne Vorlage neu generieren.", color = Muted, fontSize = 12.sp)
         }
         OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Neuer Songtitel") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
         OutlinedTextField(value = style, onValueChange = { style = it }, label = { Text("Neuer Style / Genre") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
@@ -513,30 +514,35 @@ private fun StudioScreen(
         }
         OutlinedTextField(value = lyrics, onValueChange = { lyrics = it }, label = { Text("Neue Lyrics / Songtext") }, modifier = Modifier.fillMaxWidth(), minLines = 5)
         Divider(color = Color.White.copy(alpha = .10f))
-        Text("KI-ENGINE · ACE-STEP 1.5", color = Orange, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-        Text("Server-Adresse der laufenden ACE-Step-Installation. Die Musik wird auf diesem KI-Server erstellt; die fertige Datei landet anschließend in deiner lokalen Songbibliothek.", color = Muted, fontSize = 12.sp)
+        Text("KI-ENGINE · ACE-STEP ÜBER fal.ai", color = Orange, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        Text("Die KI läuft online beim Anbieter. Kein PC und kein eigener Musikserver nötig. Dein API-Schlüssel wird verschlüsselt auf diesem Gerät gespeichert.", color = Muted, fontSize = 12.sp)
         OutlinedTextField(
-            value = endpoint,
-            onValueChange = { endpoint = it },
-            label = { Text("ACE-Step Server-URL") },
-            placeholder = { Text("http://192.168.x.x:8001") },
+            value = key,
+            onValueChange = { key = it },
+            label = { Text("fal.ai API-Schlüssel") },
+            placeholder = { Text("Key aus deinem fal.ai Konto") },
+            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
             modifier = Modifier.fillMaxWidth(),
             singleLine = true
         )
+        OutlinedButton(onClick = { onSaveApiKey(key.trim()) }, modifier = Modifier.fillMaxWidth()) {
+            Icon(Icons.Default.Lock, null, tint = Orange)
+            Spacer(Modifier.width(8.dp))
+            Text("API-Schlüssel sicher speichern")
+        }
+        Text("Kosten laut Anbieter: ca. 0,0002 US-Dollar je erzeugter Sekunde. Quelldateien werden zum Remix hochgeladen; fal-CDN-Dateien sind standardmäßig öffentlich abrufbar.", color = Muted, fontSize = 11.sp)
         Button(
             onClick = {
-                onSaveServerUrl(endpoint.trim())
-                selectedSource?.let {
-                    onGenerateCover(
-                        it, endpoint.trim(), "$title · $style", mood, lyrics,
-                        bpm.toIntOrNull()?.coerceIn(30, 300) ?: 120,
-                        duration.toIntOrNull()?.coerceIn(10, 600) ?: 180,
-                        voice,
-                        when (language) { "Deutsch" -> "de"; "English" -> "en"; else -> "auto" }
-                    )
-                }
+                onSaveApiKey(key.trim())
+                onGenerateSong(
+                    selectedSource, key.trim(), title, style, mood, lyrics,
+                    bpm.toIntOrNull()?.coerceIn(30, 300) ?: 120,
+                    duration.toIntOrNull()?.coerceIn(5, 240) ?: 180,
+                    voice,
+                    when (language) { "Deutsch" -> "de"; "English" -> "en"; else -> "auto" }
+                )
             },
-            enabled = selectedSource != null && endpoint.trim().startsWith("http") && !isGenerating,
+            enabled = key.trim().isNotBlank() && !isGenerating,
             modifier = Modifier.fillMaxWidth(),
             colors = ButtonDefaults.buttonColors(containerColor = Orange, disabledContainerColor = Orange.copy(alpha = .35f))
         ) {

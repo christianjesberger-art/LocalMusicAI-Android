@@ -90,21 +90,47 @@ class LocalStore(private val context: Context) {
     fun audio(): List<File> = audioDir.listFiles()?.filter { it.isFile }?.sortedByDescending { it.lastModified() } ?: emptyList()
     fun projects(): List<File> = projectDir.listFiles()?.filter { it.isFile }?.sortedByDescending { it.lastModified() } ?: emptyList()
 
-    fun aceStepUrl(): String = context.getSharedPreferences("local_music_ai_settings", Context.MODE_PRIVATE)
-        .getString("acestep_server_url", "") ?: ""
+    private val secretPrefs = context.getSharedPreferences("local_music_ai_secrets", Context.MODE_PRIVATE)
+    private val keyAlias = "local_music_ai_fal_key"
 
-    fun saveAceStepUrl(url: String) {
-        context.getSharedPreferences("local_music_ai_settings", Context.MODE_PRIVATE)
-            .edit().putString("acestep_server_url", url.trim().trimEnd('/')).apply()
+    fun falApiKey(): String = runCatching {
+        val packed = secretPrefs.getString("fal_api_key", null) ?: return ""
+        val parts = packed.split(":")
+        require(parts.size == 2)
+        val iv = android.util.Base64.decode(parts[0], android.util.Base64.NO_WRAP)
+        val encrypted = android.util.Base64.decode(parts[1], android.util.Base64.NO_WRAP)
+        val ks = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        val secret = ks.getKey(keyAlias, null) as javax.crypto.SecretKey
+        val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(javax.crypto.Cipher.DECRYPT_MODE, secret, javax.crypto.spec.GCMParameterSpec(128, iv))
+        String(cipher.doFinal(encrypted), Charsets.UTF_8)
+    }.getOrDefault("")
+
+    fun saveFalApiKey(value: String) {
+        if (value.isBlank()) { secretPrefs.edit().remove("fal_api_key").apply(); return }
+        val ks = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        var secret = ks.getKey(keyAlias, null) as? javax.crypto.SecretKey
+        if (secret == null) {
+            val generator = javax.crypto.KeyGenerator.getInstance(android.security.keystore.KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+            generator.init(android.security.keystore.KeyGenParameterSpec.Builder(
+                keyAlias, android.security.keystore.KeyProperties.PURPOSE_ENCRYPT or android.security.keystore.KeyProperties.PURPOSE_DECRYPT
+            ).setBlockModes(android.security.keystore.KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setRandomizedEncryptionRequired(true).build())
+            secret = generator.generateKey()
+        }
+        val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, secret)
+        val encrypted = cipher.doFinal(value.trim().toByteArray(Charsets.UTF_8))
+        val packed = android.util.Base64.encodeToString(cipher.iv, android.util.Base64.NO_WRAP) + ":" +
+            android.util.Base64.encodeToString(encrypted, android.util.Base64.NO_WRAP)
+        secretPrefs.edit().putString("fal_api_key", packed).apply()
     }
 
-    fun generateCover(
-        source: File, endpoint: String, style: String, mood: String, lyrics: String,
-        bpm: Int, duration: Int, voice: String, language: String,
-        onProgress: (String) -> Unit
-    ): File = AceStepClient.generateCover(
-        source, endpoint, style, mood, lyrics, bpm, duration, voice, language, audioDir, onProgress
-    )
+    fun generateCover(source: File?, apiKey: String, title: String, style: String, mood: String,
+        lyrics: String, bpm: Int, duration: Int, voice: String, language: String,
+        onProgress: (String) -> Unit): File =
+        AceStepClient.generateCover(source, apiKey, title, style, mood, lyrics, bpm, duration, voice, language, audioDir, onProgress)
 
     fun saveSongDraft(title: String, style: String, mood: String, lyrics: String, bpm: Int, duration: Int, voice: String): File {
         val safeTitle = title.trim().ifBlank { "Songidee" }

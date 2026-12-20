@@ -1,174 +1,117 @@
 package de.localmusicai.android
 
-import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
-import java.util.UUID
 
-/**
- * ACE-Step 1.5 native API client.
- * The heavy generation engine runs on a separate machine/server; this Android app
- * uploads the selected source audio and downloads the finished remix.
- */
+/** Android client for fal.ai hosted ACE-Step generation and audio remix. */
 object AceStepClient {
-    private const val CONNECT_TIMEOUT = 20_000
-    private const val READ_TIMEOUT = 120_000
+    private const val CONNECT_TIMEOUT = 30000
+    private const val READ_TIMEOUT = 120000
+    private const val QUEUE = "https://queue.fal.run"
+    private const val STORAGE = "https://rest.alpha.fal.ai"
 
-    fun generateCover(
-        source: File,
-        endpoint: String,
-        style: String,
-        mood: String,
-        lyrics: String,
-        bpm: Int,
-        duration: Int,
-        voice: String,
-        language: String,
-        outputDir: File,
-        onProgress: (String) -> Unit
-    ): File {
-        require(source.exists() && source.isFile) { "Quelldatei nicht gefunden." }
-        val base = endpoint.trim().trimEnd('/')
-        require(base.startsWith("http://") || base.startsWith("https://")) {
-            "Bitte eine gültige ACE-Step-Server-URL eintragen."
+    fun generateCover(source: File?, apiKey: String, title: String, style: String, mood: String,
+        lyrics: String, bpm: Int, duration: Int, voice: String, language: String,
+        outputDir: File, onProgress: (String) -> Unit): File {
+        require(apiKey.isNotBlank()) { "Bitte zuerst deinen fal.ai API-Schlüssel eintragen." }
+        require(source == null || (source.exists() && source.isFile)) { "Quelldatei nicht gefunden." }
+        val tags = listOf(title.trim(), style.trim(), mood.trim(), "$bpm BPM",
+            when (voice) { "Weiblich" -> "female vocals"; "Männlich" -> "male vocals"; "Duett" -> "duet vocals"; else -> "instrumental" },
+            when (language) { "de" -> "German"; "en" -> "English"; else -> "" })
+            .filter { it.isNotBlank() }.joinToString(", ")
+        val finalLyrics = if (voice == "Instrumental" && lyrics.isBlank()) "[inst]" else lyrics
+        val endpoint = if (source != null) "fal-ai/ace-step/audio-to-audio" else "fal-ai/ace-step"
+        val input = JSONObject()
+        if (source != null) {
+            onProgress("Quelldatei zum Musikdienst hochladen …")
+            input.put("audio_url", uploadSource(source, apiKey))
+                .put("original_tags", "original audio").put("edit_mode", "remix")
+                .put("original_lyrics", "").put("tags", tags).put("lyrics", finalLyrics)
+                .put("number_of_steps", 27)
+        } else {
+            input.put("tags", tags).put("lyrics", finalLyrics)
+                .put("duration", duration.coerceIn(5, 240)).put("number_of_steps", 27)
         }
-        onProgress("Song wird zum KI-Server hochgeladen …")
-        val taskId = submitCover(base, source, style, mood, lyrics, bpm, duration, voice, language)
-        onProgress("KI-Auftrag gestartet. Warte auf die neue Version …")
-        val audioPath = waitForResult(base, taskId, onProgress)
-        onProgress("Fertigen Song herunterladen …")
-        return downloadAudio(base, audioPath, outputDir)
+        input.put("enable_safety_checker", true)
+        onProgress("Song-Erstellung in der Cloud starten …")
+        val id = request("$QUEUE/$endpoint", "POST", apiKey, input.toString().toByteArray()).optString("request_id")
+        require(id.isNotBlank()) { "Der Musikdienst hat keinen Auftrag bestätigt." }
+        onProgress("KI erstellt deinen Song …")
+        val result = waitForResult(endpoint, id, apiKey, onProgress)
+        val audioUrl = (result.optJSONObject("audio") ?: result).optString("url")
+        require(audioUrl.startsWith("https://")) { "Der Musikdienst hat keine gültige Audio-URL zurückgegeben." }
+        onProgress("Fertigen Song aufs Smartphone herunterladen …")
+        return downloadAudio(audioUrl, outputDir)
     }
 
-    private fun submitCover(
-        base: String, source: File, style: String, mood: String, lyrics: String,
-        bpm: Int, duration: Int, voice: String, language: String
-    ): String {
-        val boundary = "----LocalMusicAI${UUID.randomUUID().toString().replace("-", "")}"
-        val connection = (URL("$base/release_task").openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            doOutput = true
-            connectTimeout = CONNECT_TIMEOUT
-            readTimeout = READ_TIMEOUT
-            setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
-            setRequestProperty("Accept", "application/json")
+    private fun uploadSource(source: File, apiKey: String): String {
+        val mime = when (source.extension.lowercase()) {
+            "mp3" -> "audio/mpeg"; "wav" -> "audio/wav"; "m4a" -> "audio/mp4"
+            "aac" -> "audio/aac"; "flac" -> "audio/flac"; "ogg" -> "audio/ogg"; "opus" -> "audio/opus"
+            else -> "application/octet-stream"
+        }
+        val init = request("$STORAGE/storage/upload/initiate?storage_type=fal-cdn-v3", "POST", apiKey,
+            JSONObject().put("content_type", mime).put("file_name", source.name).toString().toByteArray())
+        val uploadUrl = init.optString("upload_url")
+        val fileUrl = init.optString("file_url")
+        require(uploadUrl.startsWith("https://") && fileUrl.startsWith("https://")) { "Datei-Upload konnte nicht vorbereitet werden." }
+        val c = (URL(uploadUrl).openConnection() as HttpURLConnection).apply {
+            requestMethod = "PUT"; doOutput = true; connectTimeout = CONNECT_TIMEOUT; readTimeout = READ_TIMEOUT
+            setRequestProperty("Content-Type", mime)
         }
         try {
-            BufferedOutputStream(connection.outputStream).use { out ->
-                fun field(name: String, value: String) {
-                    out.write("--$boundary\r\n".toByteArray())
-                    out.write("Content-Disposition: form-data; name=\"$name\"\r\n\r\n".toByteArray())
-                    out.write(value.toByteArray(Charsets.UTF_8))
-                    out.write("\r\n".toByteArray())
-                }
-                field("prompt", listOf(style, mood, "new arrangement", if (voice == "Instrumental") "instrumental" else "$voice vocals").filter { it.isNotBlank() }.joinToString(", "))
-                field("lyrics", if (voice == "Instrumental" && lyrics.isBlank()) "[Instrumental]" else lyrics)
-                field("task_type", "cover")
-                field("audio_cover_strength", "0.72")
-                field("bpm", bpm.toString())
-                field("audio_duration", duration.toString())
-                field("vocal_language", if (language == "auto") "unknown" else language)
-                field("audio_format", "mp3")
-                field("thinking", "false")
-                field("inference_steps", "8")
-                out.write("--$boundary\r\n".toByteArray())
-                out.write("Content-Disposition: form-data; name=\"src_audio\"; filename=\"source.${source.extension.ifBlank { "audio" }}\"\r\n".toByteArray())
-                out.write("Content-Type: application/octet-stream\r\n\r\n".toByteArray())
-                source.inputStream().use { input -> input.copyTo(out, 64 * 1024) }
-                out.write("\r\n--$boundary--\r\n".toByteArray())
-                out.flush()
-            }
-            val body = responseText(connection)
-            val root = JSONObject(body)
-            val data = root.optJSONObject("data") ?: root
-            val taskId = data.optString("task_id").ifBlank { data.optString("job_id") }
-            if (connection.responseCode !in 200..299 || taskId.isBlank()) {
-                throw IllegalStateException(root.optString("error").ifBlank { "KI-Server hat keinen Auftrag bestätigt: $body" })
-            }
-            return taskId
-        } finally {
-            connection.disconnect()
-        }
+            BufferedOutputStream(c.outputStream).use { out -> source.inputStream().use { it.copyTo(out, 65536) } }
+            if (c.responseCode !in 200..299) error("Quelldatei-Upload fehlgeschlagen (HTTP ${c.responseCode}).")
+        } finally { c.disconnect() }
+        return fileUrl
     }
 
-    private fun waitForResult(base: String, taskId: String, onProgress: (String) -> Unit): String {
-        repeat(600) { attempt ->
+    private fun waitForResult(endpoint: String, id: String, key: String, progress: (String) -> Unit): JSONObject {
+        val root = "$QUEUE/$endpoint/requests/$id"
+        repeat(600) { i ->
             Thread.sleep(3000)
-            val connection = (URL("$base/query_result").openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                doOutput = true
-                connectTimeout = CONNECT_TIMEOUT
-                readTimeout = READ_TIMEOUT
-                setRequestProperty("Content-Type", "application/json")
-                setRequestProperty("Accept", "application/json")
+            val state = request("$root/status", "GET", key, null)
+            when (state.optString("status").uppercase()) {
+                "COMPLETED" -> return request(root, "GET", key, null)
+                "FAILED" -> error(state.optString("error").ifBlank { "Die KI konnte den Song nicht erstellen." })
+                else -> if (i % 4 == 0) progress("KI arbeitet … ${state.optString("status", "in Warteschlange")}")
             }
-            val body = try {
-                connection.outputStream.use { it.write(JSONObject().put("task_id_list", JSONArray().put(taskId)).toString().toByteArray(Charsets.UTF_8)) }
-                responseText(connection)
-            } finally {
-                connection.disconnect()
-            }
-            val root = JSONObject(body)
-            val data = root.optJSONArray("data")
-            val task = data?.optJSONObject(0) ?: root.optJSONObject("data") ?: root
-            val status = task.optInt("status", -1)
-            if (status == 1) {
-                var resultValue = task.opt("result")
-                if (resultValue is String) resultValue = JSONArray(resultValue)
-                val result = when (resultValue) {
-                    is JSONArray -> resultValue.optJSONObject(0)
-                    is JSONObject -> resultValue
-                    else -> null
-                } ?: task
-                val path = result.optString("file")
-                    .ifBlank { result.optJSONArray("audio_paths")?.optString(0).orEmpty() }
-                    .ifBlank { result.optString("first_audio_path") }
-                require(path.isNotBlank()) { "KI meldet Erfolg, aber keine Audiodatei wurde zurückgegeben." }
-                return path
-            }
-            if (status == 2) {
-                throw IllegalStateException(task.optString("error").ifBlank { "ACE-Step konnte den Song nicht erstellen." })
-            }
-            if (attempt % 4 == 0) onProgress("KI erstellt den Song … Status: ${if (status == 0) "Warteschlange / Berechnung" else "wird verarbeitet"}")
         }
-        throw IllegalStateException("Zeitüberschreitung: Der KI-Server hat nach 30 Minuten kein Ergebnis geliefert.")
+        error("Zeitüberschreitung: Der Musikdienst hat nach 30 Minuten kein Ergebnis geliefert.")
     }
 
-    private fun downloadAudio(base: String, path: String, outputDir: File): File {
-        val url = if (path.startsWith("http://") || path.startsWith("https://")) path
-                  else base + "/" + path.trimStart('/')
-        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
-            connectTimeout = CONNECT_TIMEOUT
-            readTimeout = READ_TIMEOUT
-            setRequestProperty("Accept", "audio/*,application/octet-stream")
+    private fun request(url: String, method: String, key: String, body: ByteArray?): JSONObject {
+        val c = (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = method; connectTimeout = CONNECT_TIMEOUT; readTimeout = READ_TIMEOUT
+            setRequestProperty("Authorization", "Key $key"); setRequestProperty("Accept", "application/json")
+            if (body != null) { doOutput = true; setRequestProperty("Content-Type", "application/json") }
         }
-        val extension = URL(url).path.substringAfterLast('.', "").lowercase().takeIf { it in setOf("mp3", "wav", "flac", "opus", "aac", "m4a") } ?: "mp3"
-        val output = File(outputDir, "ACE_Remix_${System.currentTimeMillis()}.$extension")
         try {
-            if (connection.responseCode !in 200..299) throw IllegalStateException("Song-Download fehlgeschlagen (HTTP ${connection.responseCode}).")
-            BufferedInputStream(connection.inputStream).use { input ->
-                BufferedOutputStream(output.outputStream()).use { out -> input.copyTo(out, 64 * 1024) }
-            }
-            require(output.length() > 1024L) { "Die heruntergeladene Audiodatei ist leer oder unvollständig." }
-            return output
-        } catch (error: Exception) {
-            output.delete()
-            throw error
-        } finally {
-            connection.disconnect()
-        }
+            if (body != null) c.outputStream.use { it.write(body) }
+            val code = c.responseCode
+            val stream = if (code in 200..299) c.inputStream else c.errorStream
+            val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            if (code !in 200..299) error("fal.ai Fehler HTTP $code: $text")
+            return JSONObject(text)
+        } finally { c.disconnect() }
     }
 
-    private fun responseText(connection: HttpURLConnection): String {
-        val stream = if (connection.responseCode in 200..299) connection.inputStream else connection.errorStream
-        val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
-        if (connection.responseCode !in 200..299) {
-            throw IllegalStateException("ACE-Step Serverfehler HTTP ${connection.responseCode}: $body")
+    private fun downloadAudio(url: String, dir: File): File {
+        val c = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = CONNECT_TIMEOUT; readTimeout = READ_TIMEOUT
         }
-        return body
+        val ext = URL(url).path.substringAfterLast('.', "").lowercase()
+            .takeIf { it in setOf("mp3","wav","flac","opus","aac","m4a") } ?: "wav"
+        val outFile = File(dir, "AI_Song_${System.currentTimeMillis()}.$ext")
+        try {
+            if (c.responseCode !in 200..299) error("Song-Download fehlgeschlagen (HTTP ${c.responseCode}).")
+            BufferedInputStream(c.inputStream).use { input -> BufferedOutputStream(outFile.outputStream()).use { input.copyTo(it, 65536) } }
+            require(outFile.length() > 1024) { "Die heruntergeladene Audiodatei ist leer oder unvollständig." }
+            return outFile
+        } catch (e: Exception) { outFile.delete(); throw e } finally { c.disconnect() }
     }
 }
