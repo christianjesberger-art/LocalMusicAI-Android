@@ -21,7 +21,11 @@ object YuE2LocalEngine {
     private const val BASE = "http://127.0.0.1:8087"
     @Volatile private var starting = false
 
-    fun modelsReady(dir: File) = verify(File(dir, MODEL), MODEL_SHA) && verify(File(dir, VAE), VAE_SHA)
+    // Do not hash multi-gigabyte weights during every Compose recomposition.
+    // SHA-256 is checked once immediately after each download.
+    fun modelsReady(dir: File) =
+        File(dir, MODEL).let { it.isFile && it.length() >= 2_500_000_000L } &&
+        File(dir, VAE).let { it.isFile && it.length() >= 500_000_000L }
 
     fun downloadModels(dir: File, progress: (String) -> Unit) {
         dir.mkdirs()
@@ -91,7 +95,7 @@ object YuE2LocalEngine {
                         NativeYueEngine.runEngine(
                             arrayOf("yue-server", "--host", "127.0.0.1", "--port", "8087",
                                 "--model", File(dir, MODEL).absolutePath, "--vae", File(dir, VAE).absolutePath,
-                                "--device", "CPU0", "--max-batch", "1", "--max-seq", "8192"),
+                                "--device", "CPU", "--max-batch", "1", "--max-seq", "8192"),
                             log.absolutePath
                         )
                     } catch (e: Throwable) {
