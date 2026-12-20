@@ -262,7 +262,7 @@ class LocalStore(private val context: Context) {
         }
         val safeName = project.name.replace(Regex("[^A-Za-z0-9._-]"), "_").take(48)
         val output = File(audioDir, safeName + "_Mix_" + System.currentTimeMillis() + ".wav")
-        val readers = infos.map { (_, info) -> java.io.RandomAccessFile(File(active[infos.indexOfFirst { it.second === info }].path), "r") }
+        val readers = infos.mapIndexed { index, _ -> java.io.RandomAccessFile(File(active[index].path), "r") }
         try {
             java.io.RandomAccessFile(output, "rw").use { out ->
                 out.setLength(0)
