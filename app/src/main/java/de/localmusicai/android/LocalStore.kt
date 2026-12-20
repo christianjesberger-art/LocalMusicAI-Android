@@ -334,6 +334,58 @@ class LocalStore(private val context: Context) {
         }
     }
 
+
+    fun mixdownMp3(project: MixProject): File {
+        val wavFile = mixdownWav(project)
+        val mp3File = File(audioDir, wavFile.nameWithoutExtension + ".mp3")
+        val encoder = net.qiujuer.lame.Lame(
+            44100, 2, 44100, 192,
+            net.qiujuer.lame.Lame.LameModel.JOINT_STEREO,
+            net.qiujuer.lame.Lame.LameQuality.GOOD
+        )
+        try {
+            java.io.RandomAccessFile(wavFile, "r").use { input ->
+                require(input.length() >= 44L) { "Der WAV-Zwischenschritt ist ungültig." }
+                input.seek(44L)
+                var remaining = input.length() - 44L
+                java.io.FileOutputStream(mp3File).use { output ->
+                    val pcmBytes = ByteArray(8192 * 4)
+                    while (remaining > 0L) {
+                        val blockBytes = minOf(pcmBytes.size.toLong(), remaining).toInt()
+                        require(blockBytes % 4 == 0) { "WAV-Audiodaten sind nicht frame-ausgerichtet." }
+                        input.readFully(pcmBytes, 0, blockBytes)
+                        val frames = blockBytes / 4
+                        val pcm = ShortArray(frames * 2)
+                        for (i in pcm.indices) {
+                            val byteIndex = i * 2
+                            pcm[i] = (
+                                (pcmBytes[byteIndex].toInt() and 0xff) or
+                                    (pcmBytes[byteIndex + 1].toInt() shl 8)
+                                ).toShort()
+                        }
+                        val mp3Buffer = ByteArray(encoder.getMp3bufferSize(frames))
+                        val encoded = encoder.encodeInterleaved(pcm, frames, mp3Buffer)
+                        if (encoded > 0) output.write(mp3Buffer, 0, encoded)
+                        remaining -= blockBytes
+                    }
+                    val flushBuffer = ByteArray(encoder.getMp3bufferSize())
+                    val flushed = encoder.flush(flushBuffer)
+                    if (flushed > 0) output.write(flushBuffer, 0, flushed)
+                }
+            }
+            require(mp3File.exists() && mp3File.length() > 128L) {
+                "Der MP3-Encoder hat keine gültige Audiodatei erzeugt."
+            }
+            return mp3File
+        } catch (error: Exception) {
+            mp3File.delete()
+            throw error
+        } finally {
+            runCatching { encoder.close() }
+            wavFile.delete()
+        }
+    }
+
     private fun writeLeInt(out: java.io.RandomAccessFile, value: Int) {
         out.write(value and 255); out.write((value ushr 8) and 255)
         out.write((value ushr 16) and 255); out.write((value ushr 24) and 255)

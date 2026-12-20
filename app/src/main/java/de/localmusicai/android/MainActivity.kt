@@ -364,6 +364,19 @@ class MainActivity : ComponentActivity() {
                                     refresh++
                                 }
                             },
+                            onMp3Mixdown = { project ->
+                                lifecycleScope.launch {
+                                    status = "MP3-Mixdown wird gerendert …"
+                                    val result = runCatching {
+                                        withContext(Dispatchers.IO) { store.mixdownMp3(project) }
+                                    }
+                                    status = result.fold(
+                                        { "MP3-Mixdown exportiert: " + it.name },
+                                        { "MP3-Export fehlgeschlagen: " + it.message }
+                                    )
+                                    refresh++
+                                }
+                            },
                             onStopProject = { stopMixPlayback() },
                             isMixPlaying = isMixPlaying,
                             refresh = refresh
@@ -498,6 +511,7 @@ private fun MultitrackScreen(
     onPlayTrack: (File) -> Unit,
     onPlayProject: (MixProject) -> Unit,
     onMixdown: (MixProject) -> Unit,
+    onMp3Mixdown: (MixProject) -> Unit,
     onStopProject: () -> Unit,
     isMixPlaying: Boolean,
     refresh: Int
@@ -541,14 +555,25 @@ private fun MultitrackScreen(
                     Text("Stopp", color = Color.White)
                 }
             }
-            OutlinedButton(
-                onClick = { onMixdown(activeProject) },
-                enabled = activeProject.tracks.any { !it.muted } && !isMixPlaying,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Icon(Icons.Default.SaveAlt, null, tint = Orange)
-                Spacer(Modifier.width(8.dp))
-                Text("Mix als WAV exportieren")
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = { onMixdown(activeProject) },
+                    enabled = activeProject.tracks.any { !it.muted } && !isMixPlaying,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Default.SaveAlt, null, tint = Orange)
+                    Spacer(Modifier.width(5.dp))
+                    Text("WAV", maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = { onMp3Mixdown(activeProject) },
+                    enabled = activeProject.tracks.any { !it.muted } && !isMixPlaying,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Default.AudioFile, null, tint = Orange)
+                    Spacer(Modifier.width(5.dp))
+                    Text("MP3", maxLines = 1)
+                }
             }
             if (activeProject.tracks.isEmpty()) EmptyState("Noch keine Spuren. Füge unten importierte Audiodateien hinzu.")
             activeProject.tracks.forEachIndexed { index, track ->
