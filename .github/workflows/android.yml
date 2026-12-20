@@ -3,6 +3,10 @@ on:
   push:
     branches: [ "main" ]
   workflow_dispatch:
+
+concurrency:
+  group: localmusicai-android-build
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -25,7 +29,7 @@ jobs:
           yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses || true
           "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-35" "build-tools;35.0.0" "platform-tools"
       - name: Build debug APK
-        run: gradle --no-daemon assembleDebug
+        run: gradle --no-daemon --max-workers=2 assembleDebug
       - uses: actions/upload-artifact@v4
         with:
           name: LocalMusicAI-debug
