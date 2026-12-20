@@ -267,8 +267,7 @@ private fun ProjectsScreen() {
 private fun SectionCard(title: String, content: @Composable ColumnScope.() -> Unit) {
     Column(
         Modifier.fillMaxWidth().background(SurfaceDark, RoundedCornerShape(18.dp)).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-        content = content
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Text(title, color = Orange, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
         content()
