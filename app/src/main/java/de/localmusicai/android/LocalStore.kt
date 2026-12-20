@@ -2,6 +2,11 @@ package de.localmusicai.android
 
 import android.content.Context
 import android.net.Uri
+import android.media.MediaExtractor
+import android.media.MediaMuxer
+import android.media.MediaMetadataRetriever
+import android.media.MediaFormat
+import android.media.MediaCodec
 import android.provider.OpenableColumns
 import java.io.File
 import java.text.SimpleDateFormat
@@ -87,6 +92,76 @@ class LocalStore(private val context: Context) {
         }
         target.writeText(content)
         return target
+    }
+
+    fun trimAudioToM4a(source: File, startSeconds: Double, endSeconds: Double): File {
+        require(source.exists() && source.isFile) { "Audiodatei nicht gefunden." }
+        require(startSeconds >= 0.0 && endSeconds > startSeconds) { "Der Endpunkt muss hinter dem Startpunkt liegen." }
+        val extractor = MediaExtractor()
+        val retriever = MediaMetadataRetriever()
+        val output = File(audioDir, source.nameWithoutExtension + "_schnitt_" + System.currentTimeMillis() + ".m4a")
+        var muxer: MediaMuxer? = null
+        var muxerStarted = false
+        try {
+            retriever.setDataSource(source.absolutePath)
+            val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+                ?: error("Audiodauer konnte nicht ermittelt werden.")
+            val startUs = (startSeconds * 1_000_000.0).toLong()
+            val endUs = (endSeconds * 1_000_000.0).toLong()
+            require(endUs <= durationMs * 1000L) { "Der Endpunkt liegt hinter dem Ende der Datei (" + (durationMs / 1000.0) + " Sekunden)." }
+            extractor.setDataSource(source.absolutePath)
+            var audioTrack = -1
+            var audioFormat: MediaFormat? = null
+            for (index in 0 until extractor.trackCount) {
+                val format = extractor.getTrackFormat(index)
+                if (format.getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true) {
+                    audioTrack = index
+                    audioFormat = format
+                    break
+                }
+            }
+            require(audioTrack >= 0 && audioFormat != null) { "Keine unterstützte Audiospur gefunden." }
+            extractor.selectTrack(audioTrack)
+            muxer = MediaMuxer(output.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            val outputTrack = muxer.addTrack(audioFormat)
+            muxer.start()
+            muxerStarted = true
+            extractor.seekTo(startUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            val maxInput = if (audioFormat.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE))
+                audioFormat.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE).coerceIn(64 * 1024, 8 * 1024 * 1024)
+                else 1024 * 1024
+            val buffer = java.nio.ByteBuffer.allocateDirect(maxInput)
+            val info = MediaCodec.BufferInfo()
+            var written = 0
+            var firstSampleTime = -1L
+            while (true) {
+                buffer.clear()
+                val size = extractor.readSampleData(buffer, 0)
+                if (size < 0) break
+                val time = extractor.sampleTime
+                if (time < 0 || time >= endUs) break
+                if (firstSampleTime < 0) firstSampleTime = time
+                info.set(0, size, (time - firstSampleTime).coerceAtLeast(0L), extractor.sampleFlags)
+                muxer.writeSampleData(outputTrack, buffer, info)
+                written++
+                if (!extractor.advance()) break
+            }
+            require(written > 0) { "Im gewählten Bereich wurden keine Audiodaten gefunden." }
+            muxer.stop()
+            muxerStarted = false
+            return output
+        } catch (error: Exception) {
+            output.delete()
+            throw IllegalArgumentException(
+                "Audio-Schnitt fehlgeschlagen. Das Format oder der Codec wird möglicherweise nicht unterstützt. Details: " + error.message,
+                error
+            )
+        } finally {
+            if (muxerStarted) runCatching { muxer?.stop() }
+            runCatching { muxer?.release() }
+            runCatching { extractor.release() }
+            runCatching { retriever.release() }
+        }
     }
 
     fun createProject(): File {
