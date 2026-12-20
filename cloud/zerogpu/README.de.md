@@ -2,38 +2,48 @@
 
 Zielkonto: `Crazycrazycriz`
 
-Dieser Ordner enthält einen kleinen ersten ZeroGPU-Test. Er prüft, ob der Space
-eine GPU zugeteilt bekommt und eine echte PyTorch-CUDA-Berechnung ausführen kann.
-Er behauptet ausdrücklich noch nicht, dass YuE2 bereits kompatibel ist.
+Dieser Ordner ist als Gradio-Space vorbereitet. Nach Ablauf der Kontofrist
+werden die **Inhalte dieses Ordners** (nicht der Ordner selbst) in einen neuen
+Space hochgeladen. In den Hardware-Einstellungen muss **ZeroGPU** gewählt werden.
 
-## Einrichtung nach Ablauf der Kontofrist
+## Stufe 1: GPU- und Treibertest
 
-Sobald Hugging Face das Konto zulässt (bestätigte E-Mail und mindestens 30 Tage
-Kontenalter), einen **Gradio-Space** erstellen und **ZeroGPU** als Hardware wählen.
-Dann die drei Dateien aus diesem Ordner hochladen. Der Test-Space kann öffentlich
-bleiben: Er nimmt keine Audiodateien, Zugangsdaten oder privaten Daten entgegen.
+Die GPU wird erst angefordert, wenn der Testknopf gedrückt wird. Der Test prüft:
 
-Die GPU wird erst beim Tippen auf **GPU-Test starten** angefordert. Die Funktion
-fordert höchstens 30 Sekunden GPU-Laufzeit an.
+- PyTorch kann CUDA erkennen und eine echte Matrixberechnung ausführen.
+- Der direkte CUDA Driver API-Zugriff über `libcuda.so.1` funktioniert.
+- GPU-Modell, VRAM und Runtime-Versionen werden angezeigt.
 
-## Was der Test nachweist
+Der direkte Treibertest ist ein besserer Vorabtest für native C++-Programme,
+beweist aber noch nicht, dass die YuE2/GGML-CUDA-Engine bereits läuft.
 
-- Gradio-Space startet.
-- ZeroGPU stellt einer markierten Funktion eine CUDA-GPU bereit.
-- Eine echte CUDA-Matrixberechnung funktioniert.
-- GPU-Modell, VRAM und CUDA-/PyTorch-Version werden angezeigt.
+## Stufe 2: Native YuE2-Engine
 
-## Was noch offen ist
+Die Android-App verwendet eine native C++/GGML-Engine und wird für ARM64 ohne
+CUDA gebaut. Der Server benötigt deshalb einen separaten Linux-x86_64-CUDA-Build.
+Dieser muss gegen die CUDA-Laufzeit des ZeroGPU-Systems gebaut und innerhalb
+einer `@spaces.GPU`-Funktion getestet werden.
 
-Die YuE2-Engine der Android-App ist ein natives C++/GGML-Programm. Ein
-erfolgreicher PyTorch-Test beweist nicht, dass dieses native Programm die
-ZeroGPU-Karte nutzen kann. Dafür ist ein separater Test mit der nativen Engine
-notwendig. Erst danach wird die Android-App mit dem Server verbunden.
+YuE2 bringt bereits eine Job-Warteschlange mit Statusabfrage und Audio-Download
+mit. Die geplante Serverhülle soll einen Remix-Auftrag innerhalb der GPU-Zuteilung
+ausführen, Upload- und Längenlimits setzen und MP3 samt Fortschritt zurückgeben.
+Die lokale Android-Engine bleibt als Fallback erhalten.
 
-## Kosten-Schutz
+## Grenzen und Kostenschutz
 
-- Keine kostenpflichtige Space-Hardware auswählen.
-- Keine Guthaben oder Credits kaufen.
-- Keinen kostenpflichtigen Fallback einrichten.
+- Kostenloses Konto: derzeit **5 GPU-Minuten je 24 Stunden**.
+- ZeroGPU `large`: 48 GB VRAM. `xlarge`: 96 GB VRAM, kostet aber doppelt so viel Kontingent.
+- Ein 30-Sekunden-Remix kann das Tageskontingent überschreiten. Wir müssen die
+  tatsächliche Laufzeit messen; eine feste Anzahl kostenloser Songs ist nicht garantiert.
+- Für eigene kostenlose ZeroGPU-Spaces muss das Konto bestätigt und mindestens
+  30 Tage alt sein.
+- Keine kostenpflichtige Hardware auswählen, keine Credits kaufen und keinen
+  kostenpflichtigen Fallback einrichten.
 - Niemals einen Hugging-Face-Zugangsschlüssel in diesen öffentlichen Space laden.
-- Der Test startet keine Musikgenerierung und wiederholt sich nicht automatisch.
+- Der jetzige Diagnosetest lädt keine Audiodateien und keine Musikmodelle.
+
+## Dateien
+
+- `app.py` – GPU- und CUDA-Treibertest.
+- `requirements.txt` – Python-Abhängigkeiten.
+- `README.md` – Hugging-Face-Space-Metadaten und technische Beschreibung.
