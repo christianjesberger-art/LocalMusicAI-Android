@@ -13,6 +13,19 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+
+
+data class MixTrack(
+    val id: String,
+    val name: String,
+    val path: String,
+    val offsetMs: Int = 0,
+    val gain: Float = 1f,
+    val muted: Boolean = false
+)
+
+data class MixProject(val file: File, val name: String, val tracks: List<MixTrack>)
+
 class LocalStore(private val context: Context) {
     private val root = File(context.filesDir, "local_music_ai").apply { mkdirs() }
     private val audioDir = File(root, "audio").apply { mkdirs() }
@@ -162,6 +175,79 @@ class LocalStore(private val context: Context) {
             runCatching { extractor.release() }
             runCatching { retriever.release() }
         }
+    }
+
+
+    fun mixProjects(): List<File> = projectDir.listFiles()
+        ?.filter { it.isFile && it.name.endsWith(".mixproject") }
+        ?.sortedByDescending { it.lastModified() } ?: emptyList()
+
+    fun createMixProject(name: String): File {
+        val safeName = name.trim().ifBlank { "Mehrspurprojekt" }
+            .replace(Regex("[^A-Za-z0-9._ -]"), "_").take(48)
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.GERMANY).format(Date())
+        val file = File(projectDir, "${stamp}_${safeName}.mixproject")
+        file.writeText("name=${java.util.Base64.getEncoder().encodeToString(safeName.toByteArray(Charsets.UTF_8))}\n")
+        return file
+    }
+
+    fun loadMixProject(file: File): MixProject {
+        require(file.exists() && file.extension == "mixproject") { "Mehrspurprojekt nicht gefunden." }
+        val lines = file.readLines()
+        val name = lines.firstOrNull { it.startsWith("name=") }?.substringAfter("=")
+            ?.let { runCatching { String(java.util.Base64.getDecoder().decode(it), Charsets.UTF_8) }.getOrNull() }
+            ?: file.nameWithoutExtension
+        val tracks = lines.filter { it.startsWith("track|") }.mapNotNull { line ->
+            runCatching {
+                val p = line.split('|')
+                MixTrack(
+                    id = p[1],
+                    name = String(java.util.Base64.getDecoder().decode(p[2]), Charsets.UTF_8),
+                    path = String(java.util.Base64.getDecoder().decode(p[3]), Charsets.UTF_8),
+                    offsetMs = p[4].toInt().coerceIn(0, 300_000),
+                    gain = p[5].toFloat().coerceIn(0f, 2f),
+                    muted = p[6].toBoolean()
+                )
+            }.getOrNull()
+        }
+        return MixProject(file, name, tracks)
+    }
+
+    fun saveMixProject(project: MixProject) {
+        val encodedName = java.util.Base64.getEncoder().encodeToString(project.name.toByteArray(Charsets.UTF_8))
+        val body = buildString {
+            appendLine("name=$encodedName")
+            project.tracks.forEach { track ->
+                val trackName = java.util.Base64.getEncoder().encodeToString(track.name.toByteArray(Charsets.UTF_8))
+                val path = java.util.Base64.getEncoder().encodeToString(track.path.toByteArray(Charsets.UTF_8))
+                appendLine("track|${track.id}|$trackName|$path|${track.offsetMs.coerceIn(0, 300_000)}|${track.gain.coerceIn(0f, 2f)}|${track.muted}")
+            }
+        }
+        project.file.writeText(body)
+    }
+
+    fun addMixTrack(projectFile: File, audio: File): MixProject {
+        require(audio.exists() && audio.isFile) { "Audiodatei nicht gefunden." }
+        val project = loadMixProject(projectFile)
+        if (project.tracks.any { it.path == audio.absolutePath }) return project
+        val track = MixTrack(
+            id = java.util.UUID.randomUUID().toString(),
+            name = audio.name,
+            path = audio.absolutePath
+        )
+        return project.copy(tracks = project.tracks + track).also { saveMixProject(it) }
+    }
+
+    fun updateMixTrack(project: MixProject, updatedTrack: MixTrack): MixProject {
+        val updated = project.copy(tracks = project.tracks.map { if (it.id == updatedTrack.id) updatedTrack else it })
+        saveMixProject(updated)
+        return updated
+    }
+
+    fun removeMixTrack(project: MixProject, trackId: String): MixProject {
+        val updated = project.copy(tracks = project.tracks.filterNot { it.id == trackId })
+        saveMixProject(updated)
+        return updated
     }
 
     fun createProject(): File {
