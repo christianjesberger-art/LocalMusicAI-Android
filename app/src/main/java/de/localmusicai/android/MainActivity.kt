@@ -300,6 +300,7 @@ class MainActivity : ComponentActivity() {
                             modelsReady = store.yueModelsReady(),
                             isGenerating = isGenerating,
                             isDownloading = isDownloadingModels,
+                            status = status,
                             onDownloadModels = {
                                 lifecycleScope.launch {
                                     isDownloadingModels = true
@@ -438,6 +439,7 @@ private fun StudioScreen(
     modelsReady: Boolean,
     isGenerating: Boolean,
     isDownloading: Boolean,
+    status: String,
     onDownloadModels: () -> Unit,
     onGenerateSong: (String, String, String, String, Int, Int, String, String) -> Unit,
     onSaveDraft: (String, String, String, String, Int, Int, String) -> Unit
@@ -535,6 +537,47 @@ private fun StudioScreen(
                     Icon(Icons.Default.AutoAwesome, null, tint = Color.Black)
                     Spacer(Modifier.width(8.dp))
                     Text("Song auf diesem Handy erstellen", color = Color.Black, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+        if (isDownloading || isGenerating || status.contains("fehlgeschlagen", ignoreCase = true) || status.contains("Song lokal erstellt", ignoreCase = true)) {
+            Column(
+                Modifier.fillMaxWidth().background(CardBg, RoundedCornerShape(14.dp)).padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        if (isDownloading) Icons.Default.Download else if (isGenerating) Icons.Default.GraphicEq else Icons.Default.Info,
+                        null,
+                        tint = Orange
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        if (isDownloading) "MODELLDOWNLOAD" else if (isGenerating) "LOKALE SONGGENERIERUNG" else "LETZTER VORGANG",
+                        color = Orange,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                val percent = Regex("(\\d{1,3}) %").find(status)?.groupValues?.getOrNull(1)?.toIntOrNull()?.coerceIn(0, 100)
+                if (isDownloading && percent != null) {
+                    LinearProgressIndicator(
+                        progress = percent / 100f,
+                        modifier = Modifier.fillMaxWidth(),
+                        color = Orange,
+                        trackColor = Color.White.copy(alpha = .10f)
+                    )
+                    Text("$percent %", color = Color.White, fontWeight = FontWeight.Bold)
+                } else if (isDownloading || isGenerating) {
+                    LinearProgressIndicator(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = Orange,
+                        trackColor = Color.White.copy(alpha = .10f)
+                    )
+                }
+                Text(status, color = Color.White, fontSize = 12.sp)
+                if (isGenerating) {
+                    Text("Die Berechnung läuft direkt auf dem Handy. Je nach Länge kann das mehrere Minuten dauern.", color = Muted, fontSize = 11.sp)
                 }
             }
         }
