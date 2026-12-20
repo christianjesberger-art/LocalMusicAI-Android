@@ -39,6 +39,8 @@ object YuE2LocalEngine {
         if (verify(target, sha)) return
         val part = File(target.parentFile, target.name + ".part")
         var offset = if (part.exists()) part.length() else 0L
+        val startedAt = System.currentTimeMillis()
+        var lastProgressAt = 0L
         val c = (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 30000; readTimeout = 120000
             if (offset > 0) setRequestProperty("Range", "bytes=$offset-")
@@ -57,7 +59,18 @@ object YuE2LocalEngine {
                         val n = input.read(buffer)
                         if (n < 0) break
                         output.write(buffer, 0, n); count += n
-                        if (total > 0) progress("$label: ${(count * 100 / total).toInt()} %")
+                        val now = System.currentTimeMillis()
+                        if (now - lastProgressAt >= 500 || (total > 0 && count >= total)) {
+                            val elapsedSeconds = ((now - startedAt).coerceAtLeast(1L)) / 1000.0
+                            val downloaded = (count - offset).coerceAtLeast(0L)
+                            val speed = if (elapsedSeconds > 0) downloaded / elapsedSeconds else 0.0
+                            val remaining = if (total > 0 && speed > 0) ((total - count).coerceAtLeast(0L) / speed).toLong() else -1L
+                            val percent = if (total > 0) "${(count * 100 / total).toInt()} %" else "${count / 1024 / 1024} MB"
+                            val eta = if (remaining >= 0) " · noch " + formatEta(remaining) else ""
+                            val rate = if (speed > 0) " · " + (speed / 1024 / 1024).toInt() + " MB/s" else ""
+                            progress("$label: $percent$eta$rate")
+                            lastProgressAt = now
+                        }
                     }
                     output.fd.sync()
                 }
@@ -67,6 +80,17 @@ object YuE2LocalEngine {
         require(sha256(part) == sha) { "$label ist beschädigt; bitte den Download erneut starten." }
         if (target.exists()) target.delete()
         check(part.renameTo(target)) { "Modelldatei konnte nicht gespeichert werden." }
+    }
+
+    private fun formatEta(seconds: Long): String {
+        val hours = seconds / 3600
+        val minutes = (seconds % 3600) / 60
+        val secs = seconds % 60
+        return when {
+            hours > 0 -> "${hours} h ${minutes} min"
+            minutes > 0 -> "${minutes} min ${secs} s"
+            else -> "${secs} s"
+        }
     }
 
     private fun verify(file: File, expected: String) =
@@ -134,6 +158,7 @@ object YuE2LocalEngine {
         progress("Song wird vollständig auf dem Smartphone komponiert …")
         val id = json("$BASE/synth", "POST", req.toString()).optString("id")
         require(id.isNotBlank()) { "YuE2 hat keinen Auftrag zurückgegeben." }
+        val generationStartedAt = System.currentTimeMillis()
         repeat(1800) { i ->
             Thread.sleep(3000)
             val status = json("$BASE/job?id=$id", "GET", null)
@@ -150,7 +175,13 @@ object YuE2LocalEngine {
                 }
                 "failed" -> error(status.optString("error").ifBlank { "Songgenerierung fehlgeschlagen." })
                 "cancelled" -> error("Songgenerierung abgebrochen.")
-                else -> if (i % 10 == 0) progress("YuE2 komponiert … ${status.optString("status", "läuft")}")
+                else -> {
+                    val elapsed = ((System.currentTimeMillis() - generationStartedAt) / 1000L).coerceAtLeast(0L)
+                    val logFile = File(dir, "engine.log")
+                    val engineLine = runCatching { logFile.readLines().takeLast(40).lastOrNull { it.isNotBlank() } }.getOrNull()
+                    val detail = engineLine?.takeLast(150)?.let { " · $it" }.orEmpty()
+                    progress("Song wird berechnet · ${formatEta(elapsed)} vergangen · ${status.optString("status", "läuft")}$detail")
+                }
             }
         }
         error("Songgenerierung dauerte länger als 90 Minuten.")
