@@ -90,6 +90,22 @@ class LocalStore(private val context: Context) {
     fun audio(): List<File> = audioDir.listFiles()?.filter { it.isFile }?.sortedByDescending { it.lastModified() } ?: emptyList()
     fun projects(): List<File> = projectDir.listFiles()?.filter { it.isFile }?.sortedByDescending { it.lastModified() } ?: emptyList()
 
+    fun aceStepUrl(): String = context.getSharedPreferences("local_music_ai_settings", Context.MODE_PRIVATE)
+        .getString("acestep_server_url", "") ?: ""
+
+    fun saveAceStepUrl(url: String) {
+        context.getSharedPreferences("local_music_ai_settings", Context.MODE_PRIVATE)
+            .edit().putString("acestep_server_url", url.trim().trimEnd('/')).apply()
+    }
+
+    fun generateCover(
+        source: File, endpoint: String, style: String, mood: String, lyrics: String,
+        bpm: Int, duration: Int, voice: String, language: String,
+        onProgress: (String) -> Unit
+    ): File = AceStepClient.generateCover(
+        source, endpoint, style, mood, lyrics, bpm, duration, voice, language, audioDir, onProgress
+    )
+
     fun saveSongDraft(title: String, style: String, mood: String, lyrics: String, bpm: Int, duration: Int, voice: String): File {
         val safeTitle = title.trim().ifBlank { "Songidee" }
             .replace(Regex("[^A-Za-z0-9._ -]"), "_").take(48)

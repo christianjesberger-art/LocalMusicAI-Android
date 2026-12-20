@@ -50,6 +50,7 @@ class MainActivity : ComponentActivity() {
     private val mixPlayers = mutableListOf<MediaPlayer>()
     private var mixStartJob: Job? = null
     private var isMixPlaying by mutableStateOf(false)
+    private var isGenerating by mutableStateOf(false)
 
     private fun playAudio(file: File) {
         runCatching {
@@ -295,7 +296,31 @@ class MainActivity : ComponentActivity() {
                     }
                     when (tab) {
                         "Studio" -> StudioScreen(
+                            audioFiles = store.audio(),
+                            serverUrl = store.aceStepUrl(),
+                            isGenerating = isGenerating,
                             onImport = { audioPicker.launch(arrayOf("audio/*")) },
+                            onSaveServerUrl = { store.saveAceStepUrl(it) },
+                            onGenerateCover = { source, endpoint, style, mood, lyrics, bpm, duration, voice, language ->
+                                lifecycleScope.launch {
+                                    isGenerating = true
+                                    store.saveAceStepUrl(endpoint)
+                                    status = "Song wird an ACE-Step übertragen …"
+                                    val result = runCatching {
+                                        withContext(Dispatchers.IO) {
+                                            store.generateCover(source, endpoint, style, mood, lyrics, bpm, duration, voice, language) { message ->
+                                                lifecycleScope.launch(Dispatchers.Main) { status = message }
+                                            }
+                                        }
+                                    }
+                                    status = result.fold(
+                                        { "Neuer Song erstellt: ${it.name}" },
+                                        { "Song-Erstellung fehlgeschlagen: ${it.message}" }
+                                    )
+                                    isGenerating = false
+                                    refresh++
+                                }
+                            },
                             onSaveDraft = { title, style, mood, lyrics, bpm, duration, voice ->
                                 lifecycleScope.launch(Dispatchers.IO) {
                                     val saved = store.saveSongDraft(title, style, mood, lyrics, bpm, duration, voice)
@@ -399,7 +424,12 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun StudioScreen(
+    audioFiles: List<File>,
+    serverUrl: String,
+    isGenerating: Boolean,
     onImport: () -> Unit,
+    onSaveServerUrl: (String) -> Unit,
+    onGenerateCover: (File, String, String, String, String, Int, Int, String, String) -> Unit,
     onSaveDraft: (String, String, String, String, Int, Int, String) -> Unit
 ) {
     var title by remember { mutableStateOf("Meine Songidee") }
@@ -409,47 +439,125 @@ private fun StudioScreen(
     var bpm by remember { mutableStateOf("120") }
     var duration by remember { mutableStateOf("180") }
     var voice by remember { mutableStateOf("Weiblich") }
+    var language by remember { mutableStateOf("Deutsch") }
     var voiceMenu by remember { mutableStateOf(false) }
+    var languageMenu by remember { mutableStateOf(false) }
+    var sourceMenu by remember { mutableStateOf(false) }
+    var endpoint by remember(serverUrl) { mutableStateOf(serverUrl) }
+    var selectedPath by remember { mutableStateOf("") }
+    val selectedSource = audioFiles.firstOrNull { it.absolutePath == selectedPath } ?: audioFiles.firstOrNull()
+
     Column(
         Modifier.fillMaxSize().padding(horizontal = 18.dp).verticalScroll(androidx.compose.foundation.rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text("Deine Musik. Deine Regeln.", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-        Text("Songideen vorbereiten und lokal als Projekt speichern.", color = Muted)
-        OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Songtitel") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-        OutlinedTextField(value = style, onValueChange = { style = it }, label = { Text("Genre / Stil") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+        Text("Song hochladen, neu arrangieren und mit verändertem Stil oder Lyrics neu erstellen.", color = Muted)
+        OutlinedButton(onClick = onImport, modifier = Modifier.fillMaxWidth()) {
+            Icon(Icons.Default.AudioFile, null, tint = Orange)
+            Spacer(Modifier.width(8.dp))
+            Text("Vorhandenen Song hochladen")
+        }
+        Box {
+            OutlinedButton(onClick = { sourceMenu = true }, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Default.MusicNote, null, tint = Orange)
+                Spacer(Modifier.width(8.dp))
+                Text(selectedSource?.name ?: "Quell-Song auswählen", color = Color.White, maxLines = 1)
+                Spacer(Modifier.weight(1f))
+                Icon(Icons.Default.ArrowDropDown, null, tint = Orange)
+            }
+            DropdownMenu(expanded = sourceMenu, onDismissRequest = { sourceMenu = false }) {
+                audioFiles.forEach { file ->
+                    DropdownMenuItem(
+                        text = { Text(file.name, maxLines = 1) },
+                        onClick = { selectedPath = file.absolutePath; sourceMenu = false }
+                    )
+                }
+            }
+        }
+        if (selectedSource != null) {
+            Text("Quelle: ${selectedSource.name}", color = Orange, fontSize = 11.sp)
+        } else {
+            Text("Bitte zuerst einen Song hochladen.", color = Muted, fontSize = 12.sp)
+        }
+        OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Neuer Songtitel") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+        OutlinedTextField(value = style, onValueChange = { style = it }, label = { Text("Neuer Style / Genre") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
         OutlinedTextField(value = mood, onValueChange = { mood = it }, label = { Text("Stimmung / Beschreibung") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             OutlinedTextField(value = bpm, onValueChange = { bpm = it.filter(Char::isDigit).take(3) }, label = { Text("BPM") }, modifier = Modifier.weight(1f), singleLine = true)
             OutlinedTextField(value = duration, onValueChange = { duration = it.filter(Char::isDigit).take(3) }, label = { Text("Länge (Sek.)") }, modifier = Modifier.weight(1f), singleLine = true)
         }
-        Box {
-            OutlinedButton(onClick = { voiceMenu = true }, modifier = Modifier.fillMaxWidth()) {
-                Text("Gesang: $voice", color = Color.White)
-                Icon(Icons.Default.ArrowDropDown, null, tint = Orange)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.weight(1f)) {
+                OutlinedButton(onClick = { voiceMenu = true }, modifier = Modifier.fillMaxWidth()) {
+                    Text(voice, color = Color.White, maxLines = 1)
+                    Icon(Icons.Default.ArrowDropDown, null, tint = Orange)
+                }
+                DropdownMenu(expanded = voiceMenu, onDismissRequest = { voiceMenu = false }) {
+                    listOf("Weiblich", "Männlich", "Duett", "Instrumental").forEach { option ->
+                        DropdownMenuItem(text = { Text(option) }, onClick = { voice = option; voiceMenu = false })
+                    }
+                }
             }
-            DropdownMenu(expanded = voiceMenu, onDismissRequest = { voiceMenu = false }) {
-                listOf("Weiblich", "Männlich", "Duett", "Instrumental").forEach { option ->
-                    DropdownMenuItem(text = { Text(option) }, onClick = { voice = option; voiceMenu = false })
+            Box(Modifier.weight(1f)) {
+                OutlinedButton(onClick = { languageMenu = true }, modifier = Modifier.fillMaxWidth()) {
+                    Text(language, color = Color.White, maxLines = 1)
+                    Icon(Icons.Default.ArrowDropDown, null, tint = Orange)
+                }
+                DropdownMenu(expanded = languageMenu, onDismissRequest = { languageMenu = false }) {
+                    listOf("Deutsch", "English", "Auto").forEach { option ->
+                        DropdownMenuItem(text = { Text(option) }, onClick = { language = option; languageMenu = false })
+                    }
                 }
             }
         }
-        OutlinedTextField(value = lyrics, onValueChange = { lyrics = it }, label = { Text("Songtext / Lyrics") }, modifier = Modifier.fillMaxWidth(), minLines = 5)
-        Button(
-            onClick = { onSaveDraft(title, style, mood, lyrics, bpm.toIntOrNull()?.coerceIn(40, 240) ?: 120, duration.toIntOrNull()?.coerceIn(10, 600) ?: 180, voice) },
+        OutlinedTextField(value = lyrics, onValueChange = { lyrics = it }, label = { Text("Neue Lyrics / Songtext") }, modifier = Modifier.fillMaxWidth(), minLines = 5)
+        Divider(color = Color.White.copy(alpha = .10f))
+        Text("KI-ENGINE · ACE-STEP 1.5", color = Orange, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        Text("Server-Adresse der laufenden ACE-Step-Installation. Die Musik wird auf diesem KI-Server erstellt; die fertige Datei landet anschließend in deiner lokalen Songbibliothek.", color = Muted, fontSize = 12.sp)
+        OutlinedTextField(
+            value = endpoint,
+            onValueChange = { endpoint = it },
+            label = { Text("ACE-Step Server-URL") },
+            placeholder = { Text("http://192.168.x.x:8001") },
             modifier = Modifier.fillMaxWidth(),
-            colors = ButtonDefaults.buttonColors(containerColor = Orange)
+            singleLine = true
+        )
+        Button(
+            onClick = {
+                onSaveServerUrl(endpoint.trim())
+                selectedSource?.let {
+                    onGenerateCover(
+                        it, endpoint.trim(), style, mood, lyrics,
+                        bpm.toIntOrNull()?.coerceIn(30, 300) ?: 120,
+                        duration.toIntOrNull()?.coerceIn(10, 600) ?: 180,
+                        voice,
+                        when (language) { "Deutsch" -> "de"; "English" -> "en"; else -> "auto" }
+                    )
+                }
+            },
+            enabled = selectedSource != null && endpoint.trim().startsWith("http") && !isGenerating,
+            modifier = Modifier.fillMaxWidth(),
+            colors = ButtonDefaults.buttonColors(containerColor = Orange, disabledContainerColor = Orange.copy(alpha = .35f))
         ) {
-            Icon(Icons.Default.Save, null, tint = Color.Black)
-            Spacer(Modifier.width(8.dp))
-            Text("Songidee lokal speichern", color = Color.Black)
+            if (isGenerating) {
+                CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color.Black, strokeWidth = 2.dp)
+                Spacer(Modifier.width(8.dp))
+                Text("Song wird erstellt …", color = Color.Black)
+            } else {
+                Icon(Icons.Default.AutoAwesome, null, tint = Color.Black)
+                Spacer(Modifier.width(8.dp))
+                Text("Song neu erstellen", color = Color.Black, fontWeight = FontWeight.Bold)
+            }
         }
-        OutlinedButton(onClick = onImport, modifier = Modifier.fillMaxWidth()) {
-            Icon(Icons.Default.AudioFile, null, tint = Orange)
+        OutlinedButton(
+            onClick = { onSaveDraft(title, style, mood, lyrics, bpm.toIntOrNull()?.coerceIn(40, 240) ?: 120, duration.toIntOrNull()?.coerceIn(10, 600) ?: 180, voice) },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Icon(Icons.Default.Save, null, tint = Orange)
             Spacer(Modifier.width(8.dp))
-            Text("Vorhandenen Song importieren")
+            Text("Songidee als Entwurf speichern")
         }
-        Tile("MUSIK-ENGINE", "Die Songdaten werden bereits gespeichert. Die eigentliche KI-Generierung wird als nächster Schritt an eine kompatible Engine angebunden.", Icons.Default.AutoAwesome)
         Spacer(Modifier.height(12.dp))
     }
 }
