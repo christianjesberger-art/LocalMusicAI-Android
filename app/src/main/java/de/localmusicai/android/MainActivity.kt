@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -41,6 +42,9 @@ class MainActivity : ComponentActivity() {
     private var mediaPlayer: MediaPlayer? = null
     private var isPlaying by mutableStateOf(false)
     private var hasAudioLoaded by mutableStateOf(false)
+    private var currentPosition by mutableIntStateOf(0)
+    private var audioDuration by mutableIntStateOf(0)
+    private var currentTrack by mutableStateOf("")
 
     private fun playAudio(file: File) {
         runCatching {
@@ -51,12 +55,23 @@ class MainActivity : ComponentActivity() {
                     it.start()
                     isPlaying = true
                     hasAudioLoaded = true
+                    audioDuration = it.duration.coerceAtLeast(0)
+                    currentPosition = 0
+                    currentTrack = file.name
+                    lifecycleScope.launch {
+                        val activePlayer = it
+                        while (mediaPlayer === activePlayer && hasAudioLoaded) {
+                            if (isPlaying) currentPosition = runCatching { activePlayer.currentPosition }.getOrDefault(currentPosition)
+                            delay(300)
+                        }
+                    }
                     status = "Wiedergabe: ${file.name}"
                     refresh++
                 }
                 setOnCompletionListener {
                     isPlaying = false
                     hasAudioLoaded = false
+                    currentPosition = 0
                     status = "Wiedergabe beendet: ${file.name}"
                     refresh++
                     it.release()
@@ -98,12 +113,22 @@ class MainActivity : ComponentActivity() {
         }.onFailure { status = "Player nicht verfügbar: ${it.message}" }
     }
 
+    private fun seekPlayback(position: Int) {
+        runCatching {
+            val player = mediaPlayer ?: return
+            player.seekTo(position.coerceIn(0, audioDuration))
+            currentPosition = position.coerceIn(0, audioDuration)
+        }.onFailure { status = "Springen fehlgeschlagen: ${it.message}" }
+    }
+
     private fun stopPlayback() {
         runCatching { mediaPlayer?.stop() }
         mediaPlayer?.release()
         mediaPlayer = null
         isPlaying = false
         hasAudioLoaded = false
+        currentPosition = 0
+        audioDuration = 0
         status = "Wiedergabe gestoppt"
         refresh++
     }
@@ -204,7 +229,7 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         )
-                        "Remix" -> RemixScreen(store.audio(), onImport = { audioPicker.launch(arrayOf("audio/*")) }, onPlay = { playAudio(it) }, onTogglePlayback = { togglePlayback() }, onStopPlayback = { stopPlayback() }, isPlaying = isPlaying, hasAudioLoaded = hasAudioLoaded, refresh)
+                        "Remix" -> RemixScreen(store.audio(), onImport = { audioPicker.launch(arrayOf("audio/*")) }, onPlay = { playAudio(it) }, onTogglePlayback = { togglePlayback() }, onStopPlayback = { stopPlayback() }, isPlaying = isPlaying, hasAudioLoaded = hasAudioLoaded, currentPosition = currentPosition, audioDuration = audioDuration, currentTrack = currentTrack, onSeek = { seekPlayback(it) }, refresh)
                         "Stimmen" -> VoicesScreen(
                             files = store.voices(),
                             models = store.rvcModels(),
@@ -279,7 +304,7 @@ private fun StudioScreen(
 }
 
 @Composable
-private fun RemixScreen(files: List<File>, onImport: () -> Unit, onPlay: (File) -> Unit, onTogglePlayback: () -> Unit, onStopPlayback: () -> Unit, isPlaying: Boolean, hasAudioLoaded: Boolean, refresh: Int) {
+private fun RemixScreen(files: List<File>, onImport: () -> Unit, onPlay: (File) -> Unit, onTogglePlayback: () -> Unit, onStopPlayback: () -> Unit, isPlaying: Boolean, hasAudioLoaded: Boolean, currentPosition: Int, audioDuration: Int, currentTrack: String, onSeek: (Int) -> Unit, refresh: Int) {
     Column(Modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Song Remix", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
         Text("Importiere MP3, WAV, FLAC, M4A, AAC, OGG oder OPUS.", color = Muted)
@@ -287,6 +312,19 @@ private fun RemixScreen(files: List<File>, onImport: () -> Unit, onPlay: (File) 
             Icon(Icons.Default.FileOpen, null, tint = Color.Black); Spacer(Modifier.width(8.dp)); Text("Song auswählen", color = Color.Black)
         }
         if (hasAudioLoaded) {
+            Column(Modifier.fillMaxWidth().background(CardBg, RoundedCornerShape(14.dp)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(currentTrack, color = Color.White, fontWeight = FontWeight.SemiBold)
+                Slider(
+                    value = currentPosition.toFloat().coerceIn(0f, audioDuration.coerceAtLeast(1).toFloat()),
+                    onValueChange = { onSeek(it.toInt()) },
+                    valueRange = 0f..audioDuration.coerceAtLeast(1).toFloat(),
+                    colors = SliderDefaults.colors(thumbColor = Orange, activeTrackColor = Orange)
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(formatTime(currentPosition), color = Muted, fontSize = 11.sp)
+                    Text(formatTime(audioDuration), color = Muted, fontSize = 11.sp)
+                }
+            }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = onTogglePlayback, modifier = Modifier.weight(1f)) {
                     Icon(if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, null, tint = Orange)
@@ -412,4 +450,10 @@ private fun Tile(title: String, body: String, icon: androidx.compose.ui.graphics
 @Composable
 private fun EmptyState(text: String) {
     Box(Modifier.fillMaxWidth().background(CardBg, RoundedCornerShape(14.dp)).padding(22.dp), contentAlignment = Alignment.Center) { Text(text, color = Muted) }
+}
+
+
+private fun formatTime(milliseconds: Int): String {
+    val totalSeconds = (milliseconds.coerceAtLeast(0) / 1000)
+    return String.format(java.util.Locale.ROOT, "%d:%02d", totalSeconds / 60, totalSeconds % 60)
 }
