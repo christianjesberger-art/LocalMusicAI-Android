@@ -16,6 +16,10 @@ internal object NativeYueEngine {
 object YuE2LocalEngine {
     private const val MODEL = "YuE2-3B-Q5_K_M.gguf"
     private const val VAE = "YuE2-Vae-F32.gguf"
+    private const val MERT = "MERT-v2-FullSong-Q8_0.gguf"
+    private const val TOKENIZER = "yue2-mothersuperior-realaudio-tokenizer-v4-Q8_0.gguf"
+    private const val MERT_URL = "https://huggingface.co/Serveurperso/YuE2-GGUF/resolve/main/$MERT"
+    private const val TOKENIZER_URL = "https://huggingface.co/Serveurperso/YuE2-GGUF/resolve/main/$TOKENIZER"
     private const val MODEL_URL = "https://huggingface.co/Serveurperso/YuE2-GGUF/resolve/main/$MODEL"
     private const val VAE_URL = "https://huggingface.co/Serveurperso/YuE2-GGUF/resolve/main/$VAE"
     private const val MODEL_SHA = "cd3efd250b734a229172800f08f33a893ad1f66b521666e176cdae4a0729b281"
@@ -28,6 +32,32 @@ object YuE2LocalEngine {
     fun modelsReady(dir: File) =
         File(dir, MODEL).let { it.isFile && it.length() >= 2_500_000_000L } &&
         File(dir, VAE).let { it.isFile && it.length() >= 500_000_000L }
+
+    fun remixModelsReady(dir: File): Boolean =
+        File(dir, MERT).let { it.isFile && it.length() >= 850_000_000L } &&
+        File(dir, TOKENIZER).let { it.isFile && it.length() >= 40_000_000L }
+
+    fun downloadRemixModels(dir: File, progress: (String) -> Unit) {
+        dir.mkdirs()
+        downloadAux(MERT_URL, File(dir, MERT), "Audio-Encoder", 850_000_000L, progress)
+        downloadAux(TOKENIZER_URL, File(dir, TOKENIZER), "Remix-Tokenizer", 40_000_000L, progress)
+    }
+
+    private fun downloadAux(url: String, target: File, label: String, minimumBytes: Long, progress: (String) -> Unit) {
+        if (target.isFile && target.length() >= minimumBytes) return
+        val part = File(target.parentFile, target.name + ".part")
+        var offset = if (part.exists()) part.length() else 0L
+        val c = (URL(url).openConnection() as HttpURLConnection).apply { connectTimeout = 30000; readTimeout = 120000; if (offset > 0) setRequestProperty("Range", "bytes=$offset-") }
+        try {
+            val code = c.responseCode
+            if (code !in 200..299) error("$label Download HTTP $code")
+            val append = code == 206 && offset > 0
+            if (!append) { offset = 0; part.delete() }
+            c.inputStream.use { input -> FileOutputStream(part, append).use { output -> input.copyTo(output); output.fd.sync() } }
+        } finally { c.disconnect() }
+        require(part.length() >= minimumBytes) { "$label ist unvollständig heruntergeladen." }
+        target.delete(); check(part.renameTo(target)) { "$label konnte nicht gespeichert werden." }
+    }
 
     fun downloadModels(dir: File, progress: (String) -> Unit) {
         dir.mkdirs()
@@ -119,9 +149,10 @@ object YuE2LocalEngine {
                 Thread({
                     try {
                         NativeYueEngine.runEngine(
-                            arrayOf("yue-server", "--host", "127.0.0.1", "--port", "8087",
+                            (arrayOf("yue-server", "--host", "127.0.0.1", "--port", "8087",
                                 "--model", File(dir, MODEL).absolutePath, "--vae", File(dir, VAE).absolutePath,
-                                "--device", "CPU", "--max-batch", "1", "--max-seq", "8192"),
+                                "--device", "CPU", "--max-batch", "1", "--max-seq", "8192") +
+                    if (remixModelsReady(dir)) arrayOf("--tokenizer", File(dir, TOKENIZER).absolutePath) else emptyArray()),
                             log.absolutePath
                         )
                     } catch (e: Throwable) {
@@ -186,6 +217,93 @@ object YuE2LocalEngine {
         }
         error("Songgenerierung dauerte länger als 90 Minuten.")
     }
+
+
+    fun remix(dir: File, audioDir: File, source: File, title: String, style: String, lyrics: String,
+        sourceStart: Double, sourceEnd: Double, duration: Int, progress: (String) -> Unit): File {
+        require(modelsReady(dir)) { "Bitte zuerst die YuE2-Musikmodelle herunterladen." }
+        require(remixModelsReady(dir)) { "Bitte zuerst die Remix-Modelle herunterladen und die App danach neu starten." }
+        require(source.isFile && source.length() > 4096L) { "Die Quelldatei ist leer oder fehlt." }
+        require(source.extension.lowercase() in setOf("mp3", "wav")) { "Für Remix werden MP3 oder WAV benötigt." }
+        start(dir, progress)
+        progress("Originalsong wird lokal analysiert …")
+        val tokenId = uploadAudioJob("$BASE/tokenize", source)
+        val tokenState = waitJob(tokenId, "Audio wird analysiert", progress)
+        require(tokenState.optString("status") == "done") { tokenState.optString("error").ifBlank { "Audio-Analyse fehlgeschlagen." } }
+        val codes = multipartJson(getBytes("$BASE/job?id=$tokenId&result=1")).optString("codes")
+        require(codes.isNotBlank()) { "Der Audio-Tokenizer hat keine Songdaten geliefert." }
+        progress("Songdaten erkannt · neue Version wird komponiert …")
+        val request = JSONObject().put("style", style.ifBlank { "modern pop, high quality production" })
+            .put("lyrics", lyrics).put("cot", "full").put("duration", duration.coerceIn(10, 360).toDouble())
+            .put("steps", 8).put("output_format", "mp3").put("mp3_bitrate", 192)
+            .put("source_tokens", codes).put("source_start", sourceStart.coerceAtLeast(0.0)).put("source_end", sourceEnd)
+        val synthId = json("$BASE/synth", "POST", request.toString()).optString("id")
+        require(synthId.isNotBlank()) { "YuE2 hat keinen Remix-Auftrag zurückgegeben." }
+        val done = waitJob(synthId, "Neue Songversion wird komponiert", progress)
+        require(done.optString("status") == "done") { done.optString("error").ifBlank { "Remix fehlgeschlagen." } }
+        progress("Neue Version wird gespeichert …")
+        val audio = resultAudio("$BASE/job?id=$synthId&result=1")
+        audioDir.mkdirs()
+        val safe = title.replace(Regex("[^A-Za-z0-9ÄÖÜäöüß _-]"), "_").trim().take(48).ifBlank { "Remix" }
+        val out = File(audioDir, "\${safe}_Remix_\${System.currentTimeMillis()}.mp3")
+        out.writeBytes(audio); require(out.length() > 4096L) { "Die Remix-Datei ist unvollständig." }
+        return out
+    }
+
+    private fun uploadAudioJob(endpoint: String, source: File): String {
+        val boundary = "----LocalMusicAI\${System.currentTimeMillis()}"
+        val mime = if (source.extension.equals("wav", true)) "audio/wav" else "audio/mpeg"
+        val c = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"; doOutput = true; connectTimeout = 30000; readTimeout = 300000
+            setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
+            setChunkedStreamingMode(1024 * 1024)
+        }
+        try {
+            c.outputStream.use { out ->
+                out.write("--$boundary\r\n".toByteArray())
+                out.write("Content-Disposition: form-data; name=\"audio\"; filename=\"\${source.name}\"\r\n".toByteArray())
+                out.write("Content-Type: $mime\r\n\r\n".toByteArray())
+                source.inputStream().use { it.copyTo(out) }
+                out.write("\r\n--$boundary--\r\n".toByteArray())
+            }
+            val code = c.responseCode
+            val body = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (code !in 200..299) error("Audio-Analyse HTTP $code: $body")
+            return JSONObject(body).optString("id").also { require(it.isNotBlank()) { "Audio-Analyse lieferte keine Auftrags-ID." } }
+        } finally { c.disconnect() }
+    }
+
+    private fun waitJob(id: String, label: String, progress: (String) -> Unit): JSONObject {
+        repeat(1800) { i ->
+            Thread.sleep(3000)
+            val state = json("$BASE/job?id=$id", "GET", null)
+            when (state.optString("status")) {
+                "done", "failed", "cancelled" -> return state
+                else -> progress("$label · \${((i + 1) * 3) / 60} min")
+            }
+        }
+        error("$label dauert länger als 90 Minuten.")
+    }
+
+    private fun getBytes(url: String): ByteArray {
+        val c = (URL(url).openConnection() as HttpURLConnection).apply { connectTimeout = 15000; readTimeout = 300000 }
+        try {
+            if (c.responseCode !in 200..299) error("Ergebnis konnte nicht geladen werden.")
+            return c.inputStream.use { it.readBytes() }
+        } finally { c.disconnect() }
+    }
+
+    private fun multipartJson(bytes: ByteArray): JSONObject {
+        val header = indexOf(bytes, "Content-Type: application/json".toByteArray())
+        require(header >= 0) { "Audio-Analyse lieferte keine JSON-Songdaten." }
+        val start = indexOf(bytes, "\r\n\r\n".toByteArray(), header)
+        require(start >= 0) { "Ungültige Tokenizer-Antwort." }
+        val bodyStart = start + 4
+        val end = indexOf(bytes, "\r\n--yue2-batch-boundary".toByteArray(), bodyStart)
+        require(end > bodyStart) { "Songdaten fehlen." }
+        return JSONObject(String(bytes, bodyStart, end - bodyStart, Charsets.UTF_8))
+    }
+
 
     private fun json(url: String, method: String, body: String?): JSONObject {
         val c = (URL(url).openConnection() as HttpURLConnection).apply {
