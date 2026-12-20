@@ -84,6 +84,24 @@ class MainActivity : ComponentActivity() {
     private val voicePicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let { importFile(it, true) }
     }
+    private var pendingModelSlot = "synth"
+    private val rvcModelPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let { selected ->
+            lifecycleScope.launch {
+                val result = runCatching { withContext(Dispatchers.IO) { store.importRvcModel(selected, pendingModelSlot) } }
+                status = result.fold(
+                    { "RVC-Modell importiert: ${it.name}" },
+                    { "Modellimport fehlgeschlagen: ${it.message}" }
+                )
+                refresh++
+            }
+        }
+    }
+
+    private fun pickRvcModel(slot: String) {
+        pendingModelSlot = slot
+        rvcModelPicker.launch(arrayOf("*/*"))
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -151,7 +169,13 @@ class MainActivity : ComponentActivity() {
                             }
                         )
                         "Remix" -> RemixScreen(store.audio(), onImport = { audioPicker.launch(arrayOf("audio/*")) }, onPlay = { playAudio(it) }, refresh)
-                        "Stimmen" -> VoicesScreen(store.voices(), onImport = { voicePicker.launch(arrayOf("*/*")) }, refresh)
+                        "Stimmen" -> VoicesScreen(
+                            files = store.voices(),
+                            models = store.rvcModels(),
+                            onImport = { voicePicker.launch(arrayOf("*/*")) },
+                            onImportModel = { slot -> pickRvcModel(slot) },
+                            refresh = refresh
+                        )
                         else -> ProjectsScreen(store.projects(), onCreate = { lifecycleScope.launch(Dispatchers.IO) { store.createProject(); withContext(Dispatchers.Main) { refresh++ } } }, refresh)
                     }
                     Text(status, color = Muted, fontSize = 11.sp, modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp))
@@ -235,17 +259,53 @@ private fun RemixScreen(files: List<File>, onImport: () -> Unit, onPlay: (File) 
 }
 
 @Composable
-private fun VoicesScreen(files: List<File>, onImport: () -> Unit, refresh: Int) {
-    Column(Modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+private fun VoicesScreen(
+    files: List<File>,
+    models: Map<String, List<File>>,
+    onImport: () -> Unit,
+    onImportModel: (String) -> Unit,
+    refresh: Int
+) {
+    val slots = listOf(
+        Triple("synth", "Synthesizer", "Das eigentliche RVC-Stimmenmodell"),
+        Triple("hubert", "HuBERT / ContentVec", "Extrahiert Sprachmerkmale aus dem Audiomaterial"),
+        Triple("pitch", "RMVPE / Pitch", "Ermittelt Tonhöhe und Gesangsverlauf")
+    )
+    Column(
+        Modifier.fillMaxSize().padding(18.dp).verticalScroll(androidx.compose.foundation.rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
         Text("Deine Stimmen", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-        Text("Applio/RVC-Dateien importieren. Applio selbst muss nicht installiert werden.", color = Muted)
+        Text("Applio-Dateien und Android-kompatible RVC-Modelle getrennt verwalten.", color = Muted)
         Button(onClick = onImport, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Orange)) {
-            Icon(Icons.Default.Add, null, tint = Color.Black); Spacer(Modifier.width(8.dp)); Text("Stimmen-Dateien importieren", color = Color.Black)
+            Icon(Icons.Default.Add, null, tint = Color.Black)
+            Spacer(Modifier.width(8.dp))
+            Text("Applio-Dateien importieren", color = Color.Black)
         }
-        Text("Unterstützte Dateien: .pth, .index, .onnx, .json, .txt, .yaml", color = Muted, fontSize = 11.sp)
-        if (files.isEmpty()) EmptyState("Noch keine Stimmen importiert")
-        else LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) { items(files, key = { it.name }) { file -> FileRow(file, Icons.Default.RecordVoiceOver) } }
-        Tile("WICHTIG", "Die Dateien werden gespeichert und angezeigt. Für die tatsächliche Stimmenumwandlung fehlt noch eine kompatible Android-RVC-Engine.", Icons.Default.Info)
+        Text("Applio .pth/.index und Konfigurationsdateien werden als Quelldateien aufbewahrt.", color = Muted, fontSize = 11.sp)
+        if (files.isEmpty()) EmptyState("Noch keine Applio-Dateien importiert")
+        else {
+            Text("IMPORTIERTE QUELLDATEIEN", color = Orange, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            files.forEach { file -> FileRow(file, Icons.Default.RecordVoiceOver) }
+        }
+        Divider(color = Color.White.copy(alpha = .08f))
+        Text("ON-DEVICE RVC-MODELLE", color = Orange, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        Text("Für die lokale Umwandlung werden drei passende ONNX-Modelle benötigt.", color = Muted, fontSize = 12.sp)
+        slots.forEach { (key, title, description) ->
+            Column(Modifier.fillMaxWidth().background(CardBg, RoundedCornerShape(14.dp)).padding(13.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                Text(title, color = Color.White, fontWeight = FontWeight.SemiBold)
+                Text(description, color = Muted, fontSize = 11.sp)
+                val selected = models[key].orEmpty()
+                if (selected.isEmpty()) Text("Noch kein Modell hinterlegt", color = Muted, fontSize = 12.sp)
+                else selected.forEach { Text("✓ ${it.name} · ${it.length() / 1024 / 1024} MB", color = Color(0xFFB7E4C7), fontSize = 12.sp) }
+                OutlinedButton(onClick = { onImportModel(key) }, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Default.FolderOpen, null, tint = Orange)
+                    Spacer(Modifier.width(8.dp))
+                    Text("ONNX-Datei auswählen")
+                }
+            }
+        }
+        Tile("MODELLKOMPATIBILITÄT", "Eine Applio-.pth-Datei ist noch kein Android-Laufzeitmodell. Für diesen RVC-Pfad werden exportierte ONNX-Modelle für Synth, HuBERT und RMVPE benötigt. Die Umwandlung selbst wird erst nach Integration und Prüfung der Inferenz-Engine freigeschaltet.", Icons.Default.Info)
     }
 }
 
