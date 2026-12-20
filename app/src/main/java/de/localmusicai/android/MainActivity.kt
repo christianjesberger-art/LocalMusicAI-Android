@@ -51,38 +51,40 @@ class MainActivity : ComponentActivity() {
             mediaPlayer?.release()
             mediaPlayer = MediaPlayer().apply {
                 setDataSource(file.absolutePath)
-                setOnPreparedListener {
-                    it.start()
-                    isPlaying = true
-                    hasAudioLoaded = true
-                    audioDuration = it.duration.coerceAtLeast(0)
-                    currentPosition = 0
-                    currentTrack = file.name
+                setOnPreparedListener { player ->
+                    player.start()
+                    this@MainActivity.isPlaying = true
+                    this@MainActivity.hasAudioLoaded = true
+                    this@MainActivity.audioDuration = player.duration.coerceAtLeast(0)
+                    this@MainActivity.currentPosition = 0
+                    this@MainActivity.currentTrack = file.name
                     lifecycleScope.launch {
-                        val activePlayer = it
-                        while (mediaPlayer === activePlayer && hasAudioLoaded) {
-                            if (isPlaying) currentPosition = runCatching { activePlayer.currentPosition }.getOrDefault(currentPosition)
+                        val activePlayer = player
+                        while (this@MainActivity.mediaPlayer === activePlayer && this@MainActivity.hasAudioLoaded) {
+                            if (this@MainActivity.isPlaying) {
+                                this@MainActivity.currentPosition = runCatching { activePlayer.currentPosition }.getOrDefault(this@MainActivity.currentPosition)
+                            }
                             delay(300)
                         }
                     }
-                    status = "Wiedergabe: ${file.name}"
-                    refresh++
+                    this@MainActivity.status = "Wiedergabe: ${file.name}"
+                    this@MainActivity.refresh++
                 }
-                setOnCompletionListener {
-                    isPlaying = false
-                    hasAudioLoaded = false
-                    currentPosition = 0
-                    status = "Wiedergabe beendet: ${file.name}"
-                    refresh++
-                    it.release()
-                    mediaPlayer = null
+                setOnCompletionListener { player ->
+                    this@MainActivity.isPlaying = false
+                    this@MainActivity.hasAudioLoaded = false
+                    this@MainActivity.currentPosition = 0
+                    this@MainActivity.status = "Wiedergabe beendet: ${file.name}"
+                    this@MainActivity.refresh++
+                    player.release()
+                    this@MainActivity.mediaPlayer = null
                 }
                 setOnErrorListener { player, _, _ ->
-                    isPlaying = false
-                    hasAudioLoaded = false
-                    status = "Audio konnte nicht wiedergegeben werden."
+                    this@MainActivity.isPlaying = false
+                    this@MainActivity.hasAudioLoaded = false
+                    this@MainActivity.status = "Audio konnte nicht wiedergegeben werden."
                     player.release()
-                    mediaPlayer = null
+                    this@MainActivity.mediaPlayer = null
                     true
                 }
                 prepareAsync()
