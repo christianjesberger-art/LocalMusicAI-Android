@@ -28,6 +28,8 @@ object YuE2LocalEngine {
     private const val VAE_SHA = "93e49dfb1970e89ad64cacb17cf13b5d05f6bb30ef7ed3adae3050bcb728638a"
     private const val BASE = "http://127.0.0.1:8087"
     @Volatile private var starting = false
+    /** Skips the score and halves the render steps. Faster, possibly lower quality. */
+    @Volatile var fastMode = false
 
     // Do not hash multi-gigabyte weights during every Compose recomposition.
     // SHA-256 is checked once immediately after each download.
@@ -208,10 +210,12 @@ object YuE2LocalEngine {
         }
         val lang = if (language == "Auto") "" else "$language language"
         val prompt = listOf(title, style, mood, "$bpm BPM", vocal, lang).filter { it.isNotBlank() }.joinToString(", ")
+        val fast = fastMode
         val req = JSONObject().put("style", prompt)
             .put("lyrics", if (voice == "Instrumental" && lyrics.isBlank()) "[inst]" else lyrics)
-            .put("cot", "full").put("duration", duration.coerceIn(10, 360).toDouble())
-            .put("steps", 8).put("output_format", "mp3").put("mp3_bitrate", 192)
+            .put("cot", if (fast) "off" else "full").put("duration", duration.coerceIn(10, 360).toDouble())
+            .put("steps", if (fast) 4 else 8).put("output_format", "mp3").put("mp3_bitrate", 192)
+        if (fast) req.put("cfg_scale", 1.0)
         progress("Song wird vollständig auf dem Smartphone komponiert …")
         val id = json("$BASE/synth", "POST", req.toString()).optString("id")
         require(id.isNotBlank()) { "YuE2 hat keinen Auftrag zurückgegeben." }
@@ -344,35 +348,4 @@ object YuE2LocalEngine {
             if (body != null) { doOutput = true; setRequestProperty("Content-Type", "application/json") }
         }
         try {
-            if (body != null) c.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-            val code = c.responseCode
-            val text = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
-            if (code !in 200..299) error("YuE2 HTTP $code: $text")
-            return JSONObject(text)
-        } finally { c.disconnect() }
-    }
-
-    private fun resultAudio(url: String): ByteArray {
-        val c = (URL(url).openConnection() as HttpURLConnection).apply { connectTimeout = 15000; readTimeout = 300000 }
-        try {
-            if (c.responseCode !in 200..299) error("MP3-Ergebnis konnte nicht geladen werden.")
-            val bytes = c.inputStream.use { it.readBytes() }
-            val header = indexOf(bytes, "Content-Type: audio/mpeg".toByteArray())
-            require(header >= 0) { "YuE2-Ergebnis enthält keine MP3-Spur." }
-            val separator = indexOf(bytes, "\r\n\r\n".toByteArray(), header)
-            require(separator >= 0) { "Ungültige MP3-Antwort." }
-            val begin = separator + 4
-            val end = indexOf(bytes, "\r\n--yue2-batch-boundary".toByteArray(), begin)
-            require(end > begin) { "MP3-Daten fehlen." }
-            return bytes.copyOfRange(begin, end)
-        } finally { c.disconnect() }
-    }
-
-    private fun indexOf(data: ByteArray, pattern: ByteArray, from: Int = 0): Int {
-        outer@ for (i in from..data.size - pattern.size) {
-            for (j in pattern.indices) if (data[i + j] != pattern[j]) continue@outer
-            return i
-        }
-        return -1
-    }
-}
+            if (body != null) c.outputStr
