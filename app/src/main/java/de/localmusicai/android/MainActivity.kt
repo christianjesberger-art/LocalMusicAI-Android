@@ -509,6 +509,12 @@ private fun StudioScreen(
     var language by remember { mutableStateOf("Deutsch") }
     var voiceMenu by remember { mutableStateOf(false) }
     var fastMode by remember { mutableStateOf(YuE2LocalEngine.fastMode) }
+    var useGpu by remember { mutableStateOf(YuE2LocalEngine.useGpu) }
+    val view = androidx.compose.ui.platform.LocalView.current
+    androidx.compose.runtime.DisposableEffect(isGenerating) {
+        view.keepScreenOn = isGenerating
+        onDispose { view.keepScreenOn = false }
+    }
     var languageMenu by remember { mutableStateOf(false) }
 
     Column(
@@ -577,6 +583,14 @@ private fun StudioScreen(
                     Text("Deutlich kürzere Rechenzeit, Klang und Songaufbau evtl. schwächer", color = Muted, fontSize = 11.sp)
                 }
                 Switch(checked = fastMode, enabled = !isGenerating, onCheckedChange = { fastMode = it; YuE2LocalEngine.fastMode = it })
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Grafikchip (Vulkan, Experiment)", color = Color.White)
+                    Text("Nur vor dem ersten Song änderbar. Zum Zurückstellen App ganz schließen.", color = Muted, fontSize = 11.sp)
+                }
+                Switch(checked = useGpu, enabled = !isGenerating && !YuE2LocalEngine.engineLaunched,
+                    onCheckedChange = { useGpu = it; YuE2LocalEngine.useGpu = it })
             }
             Button(
                 onClick = {
