@@ -348,4 +348,35 @@ object YuE2LocalEngine {
             if (body != null) { doOutput = true; setRequestProperty("Content-Type", "application/json") }
         }
         try {
-            if (body != null) c.outputStr
+            if (body != null) c.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            val code = c.responseCode
+            val text = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (code !in 200..299) error("YuE2 HTTP $code: $text")
+            return JSONObject(text)
+        } finally { c.disconnect() }
+    }
+
+    private fun resultAudio(url: String): ByteArray {
+        val c = (URL(url).openConnection() as HttpURLConnection).apply { connectTimeout = 15000; readTimeout = 300000 }
+        try {
+            if (c.responseCode !in 200..299) error("MP3-Ergebnis konnte nicht geladen werden.")
+            val bytes = c.inputStream.use { it.readBytes() }
+            val header = indexOf(bytes, "Content-Type: audio/mpeg".toByteArray())
+            require(header >= 0) { "YuE2-Ergebnis enthält keine MP3-Spur." }
+            val separator = indexOf(bytes, "\r\n\r\n".toByteArray(), header)
+            require(separator >= 0) { "Ungültige MP3-Antwort." }
+            val begin = separator + 4
+            val end = indexOf(bytes, "\r\n--yue2-batch-boundary".toByteArray(), begin)
+            require(end > begin) { "MP3-Daten fehlen." }
+            return bytes.copyOfRange(begin, end)
+        } finally { c.disconnect() }
+    }
+
+    private fun indexOf(data: ByteArray, pattern: ByteArray, from: Int = 0): Int {
+        outer@ for (i in from..data.size - pattern.size) {
+            for (j in pattern.indices) if (data[i + j] != pattern[j]) continue@outer
+            return i
+        }
+        return -1
+    }
+}
