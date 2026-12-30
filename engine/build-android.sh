@@ -13,10 +13,9 @@ cmake -S "$WORK" -B "$BUILD" \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
   -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 -DANDROID_STL=c++_shared \
-  -DGGML_NATIVE=OFF -DGGML_CPU_ARM_ARCH=armv8-a -DGGML_OPENMP=OFF \
+  -DGGML_NATIVE=OFF -DGGML_CPU_ARM_ARCH=armv8.2-a+dotprod+i8mm+fp16 -DGGML_OPENMP=OFF \
   -DGGML_VULKAN=OFF -DGGML_BACKEND_DL=OFF -DBUILD_SHARED_LIBS=OFF \
-  -DYUE_ENGINE_JNI="$ROOT/engine/jni/yue_jni.cpp" \
-  -DCMAKE_C_FLAGS="-march=armv8-a" -DCMAKE_CXX_FLAGS="-march=armv8-a"
+  -DYUE_ENGINE_JNI="$ROOT/engine/jni/yue_jni.cpp"
 cmake --build "$BUILD" --target yue-engine --parallel 2
 mkdir -p "$ROOT/app/src/main/jniLibs/arm64-v8a"
 cp "$BUILD/libyueengine.so" "$ROOT/app/src/main/jniLibs/arm64-v8a/"
