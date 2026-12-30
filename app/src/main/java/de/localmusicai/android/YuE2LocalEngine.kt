@@ -28,6 +28,10 @@ object YuE2LocalEngine {
     private const val VAE_SHA = "93e49dfb1970e89ad64cacb17cf13b5d05f6bb30ef7ed3adae3050bcb728638a"
     private const val BASE = "http://127.0.0.1:8087"
     @Volatile private var starting = false
+    /** Experimental Vulkan backend. Read once when the engine starts; off again after an app restart. */
+    @Volatile var useGpu = false
+    @Volatile var engineLaunched = false
+        private set
     /** Skips the score and halves the render steps. Faster, possibly lower quality. */
     @Volatile var fastMode = false
 
@@ -173,13 +177,14 @@ object YuE2LocalEngine {
         synchronized(this) {
             if (!starting && !health()) {
                 starting = true
+                engineLaunched = true
                 val log = File(dir, "engine.log")
                 Thread({
                     try {
                         NativeYueEngine.runEngine(
                             (arrayOf("yue-server", "--host", "127.0.0.1", "--port", "8087",
                                 "--model", File(dir, MODEL).absolutePath, "--vae", File(dir, VAE).absolutePath,
-                                "--device", "CPU", "--max-batch", "1", "--max-seq", "8192") +
+                                "--device", if (useGpu) "Vulkan0" else "CPU", "--max-batch", "1", "--max-seq", "8192") +
                     if (remixModelsReady(dir)) arrayOf("--tokenizer", File(dir, TOKENIZER).absolutePath, "--transcriber", File(dir, TRANSCRIBER).absolutePath) else emptyArray()),
                             log.absolutePath
                         )
@@ -256,8 +261,10 @@ object YuE2LocalEngine {
         require(source.isFile && source.length() > 4096L) { "Die Quelldatei ist leer oder fehlt." }
         require(source.extension.lowercase() in setOf("mp3", "wav")) { "Für Remix werden MP3 oder WAV benötigt." }
         start(dir, progress)
-        progress("Melodie und Akkorde des Originals werden erkannt …")
-        val score = runCatching {
+        val fast = fastMode
+        // Fast mode skips score recognition, which listens to the whole source file
+        val score = if (fast) "" else runCatching {
+            progress("Melodie und Akkorde des Originals werden erkannt …")
             val scoreId = uploadAudioJob("$BASE/transcribe", source)
             val scoreState = waitJob(scoreId, "Melodie wird erkannt", progress)
             if (scoreState.optString("status") == "done") multipartJson(getBytes("$BASE/job?id=$scoreId&result=1")).optString("abc") else ""
@@ -270,10 +277,11 @@ object YuE2LocalEngine {
         require(codes.isNotBlank()) { "Der Audio-Tokenizer hat keine Songdaten geliefert." }
         progress("Songdaten erkannt · neue Version wird komponiert …")
         val request = JSONObject().put("style", style.ifBlank { "modern pop, high quality production" })
-            .put("lyrics", lyrics).put("cot", "full").put("duration", duration.coerceIn(10, 360).toDouble())
-            .put("steps", 8).put("output_format", "mp3").put("mp3_bitrate", 192)
+            .put("lyrics", lyrics).put("cot", if (fast) "off" else "full").put("duration", duration.coerceIn(10, 360).toDouble())
+            .put("steps", if (fast) 4 else 8).put("output_format", "mp3").put("mp3_bitrate", 192)
             .put("source_tokens", codes).put("source_start", sourceStart.coerceAtLeast(0.0)).put("source_end", sourceEnd)
         if (score.isNotBlank()) request.put("abc", score)
+        if (fast) request.put("cfg_scale", 1.0)
         val synthId = json("$BASE/synth", "POST", request.toString()).optString("id")
         require(synthId.isNotBlank()) { "YuE2 hat keinen Remix-Auftrag zurückgegeben." }
         val done = waitJob(synthId, "Neue Songversion wird komponiert", progress)
