@@ -508,6 +508,7 @@ private fun StudioScreen(
     var voice by remember { mutableStateOf("Weiblich") }
     var language by remember { mutableStateOf("Deutsch") }
     var voiceMenu by remember { mutableStateOf(false) }
+    var fastMode by remember { mutableStateOf(YuE2LocalEngine.fastMode) }
     var languageMenu by remember { mutableStateOf(false) }
 
     Column(
@@ -570,6 +571,13 @@ private fun StudioScreen(
             }
         } else {
             Text("Modelle installiert · Songerstellung offline verfügbar", color = Color(0xFF8DD9A5), fontSize = 12.sp)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Schnellmodus", color = Color.White)
+                    Text("Deutlich kürzere Rechenzeit, Klang und Songaufbau evtl. schwächer", color = Muted, fontSize = 11.sp)
+                }
+                Switch(checked = fastMode, enabled = !isGenerating, onCheckedChange = { fastMode = it; YuE2LocalEngine.fastMode = it })
+            }
             Button(
                 onClick = {
                     onGenerateSong(
